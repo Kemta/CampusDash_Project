@@ -1,5 +1,6 @@
 package com.example.order_service.client;
 
+import com.example.campusdashcommon.Retry;
 import com.example.order_service.dto.Contracts.*;
 import com.example.order_service.model.Order;
 import com.example.order_service.model.OrderStatus;
@@ -33,6 +34,11 @@ public class Integrations {
     @Value("${campusdash.mock}")
     private boolean mock;
 
+    // Delivery & Notification Service can be used for real while
+    // the other services are still mocked (defaults to campusdash.mock).
+    @Value("${campusdash.mock.delivery:${campusdash.mock}}")
+    private boolean mockDelivery;
+
     private record Product(String name, BigDecimal price) {
     }
 
@@ -61,6 +67,7 @@ public class Integrations {
         this.delivery = delivery;
     }
 
+    @Retry
     public MenuValidationResponse validateItems(
             MenuValidationRequest request
     ) {
@@ -103,6 +110,7 @@ public class Integrations {
         );
     }
 
+    @Retry
     public QuoteResponse calculateQuote(
             QuoteRequest request
     ) {
@@ -155,6 +163,7 @@ public class Integrations {
         );
     }
 
+    @Retry
     public PaymentResponse processPayment(
             PaymentRequest request
     ) {
@@ -175,6 +184,7 @@ public class Integrations {
         );
     }
 
+    @Retry
     public RefundResponse refund(Long orderId) {
 
         if (!mock) {
@@ -186,10 +196,18 @@ public class Integrations {
         return new RefundResponse("REFUNDED");
     }
 
+    @Retry
     public LocationResponse getLocation(Long id) {
 
-        if (!mock) {
-            return remote(() -> delivery.getLocation(id));
+        if (!mockDelivery) {
+            return remote(() -> {
+                try {
+                    return delivery.getLocation(id);
+                } catch (FeignException.NotFound unknownLocation) {
+                    // placeOrder answers 400 "Invalid campus delivery location"
+                    return null;
+                }
+            });
         }
 
         return new LocationResponse(
@@ -198,9 +216,10 @@ public class Integrations {
         );
     }
 
+    @Retry
     public void createDelivery(Order order) {
 
-        if (mock) {
+        if (mockDelivery) {
             log.info(
                     "Mock delivery created for order {}",
                     order.id
@@ -220,9 +239,10 @@ public class Integrations {
         });
     }
 
+    @Retry
     public DeliveryAssignment getAssignment(Long orderId) {
 
-        if (!mock) {
+        if (!mockDelivery) {
             return remote(() ->
                     delivery.getAssignment(orderId));
         }
@@ -231,9 +251,10 @@ public class Integrations {
         return new DeliveryAssignment(orderId, 3L);
     }
 
+    @Retry
     public void notifyStatus(Order order) {
 
-        if (mock) {
+        if (mockDelivery) {
             log.info(
                     "Mock notification: order {}, status {}",
                     order.id,

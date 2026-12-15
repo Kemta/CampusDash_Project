@@ -1,5 +1,6 @@
 package com.example.order_service.service;
 
+import com.example.campusdashcommon.Throttled;
 import com.example.order_service.client.Integrations;
 import com.example.order_service.dto.Contracts.*;
 import com.example.order_service.model.*;
@@ -106,6 +107,10 @@ public class OrderService {
     // PLACE ORDER
     // =========================
 
+    // Rush-hour limit per restaurant (ThrottlingAspect).
+    // The restaurant is the one of the customer's cart.
+    @Throttled(key = "@cartRepository.findById(#actor.userId())"
+            + ".orElse(null)?.restaurantId")
     public synchronized Order placeOrder(
             Actor actor,
             CheckoutRequest request
