@@ -1,10 +1,13 @@
 package com.example.order_service.service;
 
+import com.example.campusdashcommon.ApiException;
 import com.example.campusdashcommon.Throttled;
 import com.example.order_service.client.Integrations;
 import com.example.order_service.dto.Contracts.*;
 import com.example.order_service.model.*;
 import com.example.order_service.repository.*;
+
+import feign.FeignException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -315,12 +318,14 @@ public class OrderService {
                     )
             );
 
-        } catch (ResponseStatusException exception) {
+        } catch (ApiException | FeignException exception) {
 
+            // order stays PENDING_PAYMENT so the customer can retry it
             throw new ResponseStatusException(
                     HttpStatus.SERVICE_UNAVAILABLE,
                     "Payment result uncertain. Retry order "
-                            + order.id
+                            + order.id,
+                    exception
             );
         }
 

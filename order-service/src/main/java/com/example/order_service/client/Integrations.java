@@ -10,16 +10,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Supplier;
 
 @Component
 public class Integrations {
@@ -73,8 +70,7 @@ public class Integrations {
     ) {
 
         if (!mock) {
-            return remote(() ->
-                    restaurant.validateItems(request));
+            return restaurant.validateItems(request);
         }
 
         if (request.restaurantId() != 1L) {
@@ -116,8 +112,7 @@ public class Integrations {
     ) {
 
         if (!mock) {
-            return remote(() ->
-                    payment.calculateQuote(request));
+            return payment.calculateQuote(request);
         }
 
         BigDecimal subtotal = request.subtotal();
@@ -169,8 +164,7 @@ public class Integrations {
     ) {
 
         if (!mock) {
-            return remote(() ->
-                    payment.processPayment(request));
+            return payment.processPayment(request);
         }
 
         // Customer 99 is used to test payment failure
@@ -188,7 +182,7 @@ public class Integrations {
     public RefundResponse refund(Long orderId) {
 
         if (!mock) {
-            return remote(() -> payment.refund(orderId));
+            return payment.refund(orderId);
         }
 
         log.info("Mock refund for order {}", orderId);
@@ -200,14 +194,12 @@ public class Integrations {
     public LocationResponse getLocation(Long id) {
 
         if (!mockDelivery) {
-            return remote(() -> {
-                try {
-                    return delivery.getLocation(id);
-                } catch (FeignException.NotFound unknownLocation) {
-                    // placeOrder answers 400 "Invalid campus delivery location"
-                    return null;
-                }
-            });
+            try {
+                return delivery.getLocation(id);
+            } catch (FeignException.NotFound unknownLocation) {
+                // placeOrder answers 400 "Invalid campus delivery location"
+                return null;
+            }
         }
 
         return new LocationResponse(
@@ -227,24 +219,25 @@ public class Integrations {
             return;
         }
 
-        remote(() -> {
-            delivery.createDelivery(new DeliveryRequest(
-                    order.id,
-                    order.customerId,
-                    order.restaurantId,
-                    order.locationId,
-                    order.scheduledTime
-            ));
-            return null;
-        });
+        delivery.createDelivery(new DeliveryRequest(
+                order.id,
+                order.customerId,
+                order.restaurantId,
+                order.locationId,
+                order.scheduledTime
+        ));
     }
 
     @Retry
     public DeliveryAssignment getAssignment(Long orderId) {
 
         if (!mockDelivery) {
-            return remote(() ->
-                    delivery.getAssignment(orderId));
+            try {
+                return delivery.getAssignment(orderId);
+            } catch (FeignException.NotFound noDelivery) {
+                // updateStatus answers 403 "Delivery is not assigned to this courier"
+                return null;
+            }
         }
 
         // Mock courier ID
@@ -263,31 +256,12 @@ public class Integrations {
             return;
         }
 
-        remote(() -> {
-            delivery.sendNotification(new OrderNotice(
-                    order.id,
-                    order.customerId,
-                    order.restaurantId,
-                    order.courierId,
-                    order.status
-            ));
-            return null;
-        });
-    }
-
-    private <T> T remote(Supplier<T> call) {
-
-        try {
-            return call.get();
-
-        } catch (FeignException exception) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "A collaborating CampusDash service "
-                            + "is unavailable",
-                    exception
-            );
-        }
+        delivery.sendNotification(new OrderNotice(
+                order.id,
+                order.customerId,
+                order.restaurantId,
+                order.courierId,
+                order.status
+        ));
     }
 }
