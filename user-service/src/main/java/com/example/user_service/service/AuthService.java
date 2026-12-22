@@ -38,16 +38,7 @@ public class AuthService {
     public UserResponse register(RegisterRequest request) {
         String campusId = campusId(request.campusId());
         String email = email(request.email());
-        if (request.password().getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "PASSWORD_TOO_LONG", "The password is too long.");
-        }
-        if (users.existsByCampusId(campusId)) {
-            throw new ApiException(HttpStatus.CONFLICT, "CAMPUS_ID_TAKEN",
-                    "An account with this campus ID already exists.");
-        }
-        if (users.existsByEmail(email)) {
-            throw emailTaken();
-        }
+        checkNewAccount(users, campusId, email, request.password());
         // Two simultaneous registrations: the unique columns stop the second one, which gets 409 CONFLICT.
         User saved = users.save(User.customer(campusId, request.name().trim(), email,
                 passwords.encode(request.password()), request.customerType()));
@@ -66,6 +57,24 @@ public class AuthService {
             throw accountDisabled();
         }
         return new LoginResponse(tokens.issueToken(user), tokens.expiresInSeconds(), UserResponse.from(user));
+    }
+
+    /** The checks every new account passes, whether the user registers or the admin creates it. */
+    static void checkNewAccount(UserRepository users, String campusId, String email, String password) {
+        checkPasswordLength(password);
+        if (users.existsByCampusId(campusId)) {
+            throw new ApiException(HttpStatus.CONFLICT, "CAMPUS_ID_TAKEN",
+                    "An account with this campus ID already exists.");
+        }
+        if (users.existsByEmail(email)) {
+            throw emailTaken();
+        }
+    }
+
+    static void checkPasswordLength(String password) {
+        if (password.getBytes(StandardCharsets.UTF_8).length > MAX_PASSWORD_BYTES) {
+            throw new ApiException(HttpStatus.BAD_REQUEST, "PASSWORD_TOO_LONG", "The password is too long.");
+        }
     }
 
     static ApiException emailTaken() {

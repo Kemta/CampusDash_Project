@@ -65,9 +65,30 @@ public class User {
 
     public static User customer(String campusId, String name, String email, String passwordHash,
                                 CustomerType customerType) {
-        User user = new User(campusId, name, email, passwordHash, Role.CUSTOMER);
-        user.customerType = customerType;
+        return create(campusId, name, email, passwordHash, Role.CUSTOMER, customerType, null);
+    }
+
+    /** Any role; used by the admin (FR-31). */
+    public static User create(String campusId, String name, String email, String passwordHash, Role role,
+                              CustomerType customerType, Long restaurantId) {
+        User user = new User(campusId, name, email, passwordHash, role);
+        user.assignRole(role, customerType, restaurantId);
         return user;
+    }
+
+    /** Keeps only the details that belong to the role: customer type for customers, restaurant for staff. */
+    public void assignRole(Role role, CustomerType customerType, Long restaurantId) {
+        this.role = role;
+        this.customerType = role == Role.CUSTOMER ? customerType : null;
+        this.restaurantId = role == Role.RESTAURANT_STAFF ? restaurantId : null;
+    }
+
+    public void setActive(boolean active) {
+        this.active = active;
+    }
+
+    public void changePasswordHash(String passwordHash) {
+        this.passwordHash = passwordHash;
     }
 
     public void updateProfile(String name, String email) {
