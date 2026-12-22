@@ -65,6 +65,6 @@ Invoke-RestMethod http://localhost:8080/api/users/me                     # 401 M
 
 ## Limitation
 
-The services trust the identity headers. user-service only listens on 127.0.0.1, so only this computer can call
-it directly. order-service and delivery-service listen on all network addresses; in a real deployment they
-should also only be reachable from the gateway.
+The services trust the identity headers. user-service and order-service only listen on 127.0.0.1, so only this
+computer can call them directly. delivery-service listens on all network addresses; in a real deployment it should
+also only be reachable from the gateway.
