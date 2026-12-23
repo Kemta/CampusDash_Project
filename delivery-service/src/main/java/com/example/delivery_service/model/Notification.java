@@ -16,7 +16,8 @@ import java.time.LocalDateTime;
 
 /**
  * A message about an order status change for a user or a restaurant (class diagram: Notification; FR-28, FR-30).
- * {@code orderId} + {@code orderStatus} identify the change, so the same change is never notified twice.
+ * {@code orderReference} + {@code orderStatus} identify the change. They are unique per recipient in the database, so
+ * the same change is never notified twice, even when two instances receive it at the same moment.
  */
 @Entity
 @Table(name = "notifications")
@@ -37,6 +38,9 @@ public class Notification {
     @Column(name = "order_id", nullable = false)
     private Long orderId;
 
+    @Column(name = "order_reference", nullable = false, length = 36)
+    private String orderReference;
+
     @Enumerated(EnumType.STRING)
     @JdbcTypeCode(SqlTypes.VARCHAR)
     @Column(name = "order_status", nullable = false, length = 30)
@@ -51,11 +55,12 @@ public class Notification {
     protected Notification() {
     }
 
-    public Notification(RecipientType recipientType, Long recipientId, Long orderId, OrderStatus orderStatus,
-                        String message, LocalDateTime sentAt) {
+    public Notification(RecipientType recipientType, Long recipientId, Long orderId, String orderReference,
+                        OrderStatus orderStatus, String message, LocalDateTime sentAt) {
         this.recipientType = recipientType;
         this.recipientId = recipientId;
         this.orderId = orderId;
+        this.orderReference = orderReference;
         this.orderStatus = orderStatus;
         this.message = message;
         this.sentAt = sentAt;

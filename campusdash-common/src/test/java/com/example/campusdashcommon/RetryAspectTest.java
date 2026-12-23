@@ -92,6 +92,20 @@ class RetryAspectTest {
     }
 
     @Test
+    void anUnsuccessfulResultIsRetriedAndTheLastOneIsReturned() throws Exception {
+        RemoteCall recovers = retried("DECLINED", "ok");
+        assertThat(recovers.callUntilAccepted()).isEqualTo("ok");
+        assertThat(recovers.calls()).isEqualTo(2);
+
+        RemoteCall declined = retried("DECLINED", "DECLINED", "DECLINED", "never reached");
+        assertThat(declined.callUntilAccepted()).isEqualTo("DECLINED");
+        assertThat(declined.calls()).isEqualTo(3);
+
+        RemoteCall unconditional = retried("DECLINED", "ok");
+        assertThat(unconditional.call()).isEqualTo("DECLINED");
+    }
+
+    @Test
     void methodsWithoutRetryAreCalledOnce() {
         RemoteCall call = retried(feign(503), "ok");
 
@@ -139,6 +153,11 @@ class RetryAspectTest {
 
         @Retry
         public String call() throws Exception {
+            return next();
+        }
+
+        @Retry(whenResult = "#result == 'DECLINED'")
+        public String callUntilAccepted() throws Exception {
             return next();
         }
 

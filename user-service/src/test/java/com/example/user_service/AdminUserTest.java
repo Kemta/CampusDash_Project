@@ -111,6 +111,30 @@ class AdminUserTest {
     }
 
     @Test
+    void adminActionsAreAuditedWithoutPasswords() throws Exception {
+        json(asAdmin(put("/api/admin/users/" + customerId + "/status")), """
+                {"active":false}""").andExpect(status().isOk());
+        json(asAdmin(put("/api/admin/users/" + adminId + "/status")), """
+                {"active":false}""").andExpect(status().isConflict()); // refused, so not recorded
+        json(put("/api/users/me/password").header("X-User-Id", adminId).header("X-Role", "ADMIN"), """
+                {"currentPassword":"%s","newPassword":"another-secret"}""".formatted(PASSWORD))
+                .andExpect(status().isNoContent());
+
+        String audit = mvc.perform(asAdmin(get("/api/admin/audit/users")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].action").value("PASSWORD_CHANGED"))
+                .andExpect(jsonPath("$[1].action").value("USER_STATUS_CHANGED"))
+                .andExpect(jsonPath("$[1].actorId").value(adminId))
+                .andExpect(jsonPath("$[1].targetId").value(customerId.toString()))
+                .andReturn().getResponse().getContentAsString();
+        assertThat((String) JsonPath.read(audit, "$[1].oldValue")).contains("active=true");
+        assertThat((String) JsonPath.read(audit, "$[1].newValue")).contains("active=false");
+        assertThat(audit).doesNotContain("another-secret").doesNotContain(PASSWORD);
+        mvc.perform(get("/api/admin/audit/users").header("X-User-Id", customerId).header("X-Role", "CUSTOMER"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void changingTheRoleDropsDetailsOfTheOldRole() throws Exception {
         json(asAdmin(put("/api/admin/users/" + customerId + "/role")), """
                 {"role":"COURIER"}""")

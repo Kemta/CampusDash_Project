@@ -1,5 +1,6 @@
 package com.example.order_service.repository;
 
+import java.time.LocalDateTime;
 import com.example.order_service.model.Order;
 import com.example.order_service.model.OrderStatus;
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -20,6 +21,12 @@ public interface OrderRepository
 
     Optional<Order> findFirstByCustomerIdAndStatus(
             Long customerId,
+            OrderStatus status
+    );
+
+    long countByRestaurantIdAndCreatedAtAfterAndStatusNot(
+            Long restaurantId,
+            LocalDateTime createdAt,
             OrderStatus status
     );
 }

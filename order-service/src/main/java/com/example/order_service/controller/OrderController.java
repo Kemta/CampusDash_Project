@@ -1,8 +1,12 @@
 package com.example.order_service.controller;
 
+import com.example.campusdashcommon.CurrentUser;
+import com.example.campusdashcommon.RequiresRole;
+import com.example.campusdashcommon.Role;
 import com.example.order_service.dto.Contracts.*;
 import com.example.order_service.model.*;
-import com.example.order_service.service.Actor;
+import com.example.order_service.service.CartService;
+import com.example.order_service.service.OrderReportService;
 import com.example.order_service.service.OrderService;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -18,10 +22,18 @@ import java.util.Map;
 @RequestMapping("/api")
 public class OrderController {
 
+    private final CartService carts;
     private final OrderService service;
+    private final OrderReportService reports;
 
-    public OrderController(OrderService service) {
+    public OrderController(
+            CartService carts,
+            OrderService service,
+            OrderReportService reports
+    ) {
+        this.carts = carts;
         this.service = service;
+        this.reports = reports;
     }
 
     // =========================
@@ -33,8 +45,8 @@ public class OrderController {
             HttpServletRequest request
     ) {
 
-        return service.getCart(
-                Actor.from(request)
+        return carts.getCart(
+                CurrentUser.from(request)
         );
     }
 
@@ -44,8 +56,8 @@ public class OrderController {
             @Valid @RequestBody AddItemRequest body
     ) {
 
-        return service.addItem(
-                Actor.from(request),
+        return carts.addItem(
+                CurrentUser.from(request),
                 body
         );
     }
@@ -57,8 +69,8 @@ public class OrderController {
             @Valid @RequestBody QuantityRequest body
     ) {
 
-        return service.changeQuantity(
-                Actor.from(request),
+        return carts.changeQuantity(
+                CurrentUser.from(request),
                 menuItemId,
                 body.quantity()
         );
@@ -70,9 +82,21 @@ public class OrderController {
             @PathVariable("menuItemId") Long menuItemId
     ) {
 
-        return service.removeItem(
-                Actor.from(request),
+        return carts.removeItem(
+                CurrentUser.from(request),
                 menuItemId
+        );
+    }
+
+    @GetMapping("/cart/quote")
+    public CartQuote quoteCart(
+            HttpServletRequest request,
+            @RequestParam(name = "couponCode", required = false)
+            String couponCode
+    ) {
+        return carts.quoteCart(
+                CurrentUser.from(request),
+                couponCode
         );
     }
 
@@ -88,7 +112,7 @@ public class OrderController {
     ) {
 
         return service.placeOrder(
-                Actor.from(request),
+                CurrentUser.from(request),
                 body
         );
     }
@@ -100,7 +124,7 @@ public class OrderController {
     ) {
 
         return service.retryPayment(
-                Actor.from(request),
+                CurrentUser.from(request),
                 id
         );
     }
@@ -112,7 +136,7 @@ public class OrderController {
     ) {
 
         return service.getOrder(
-                Actor.from(request),
+                CurrentUser.from(request),
                 id
         );
     }
@@ -123,7 +147,7 @@ public class OrderController {
     ) {
 
         return service.getHistory(
-                Actor.from(request)
+                CurrentUser.from(request)
         );
     }
 
@@ -133,10 +157,11 @@ public class OrderController {
     ) {
 
         return service.getRestaurantOrders(
-                Actor.from(request)
+                CurrentUser.from(request)
         );
     }
 
+    @RequiresRole(Role.RESTAURANT_STAFF)
     @PutMapping("/orders/{id}/status")
     public Order updateStatus(
             HttpServletRequest request,
@@ -145,7 +170,23 @@ public class OrderController {
     ) {
 
         return service.updateStatus(
-                Actor.from(request),
+                CurrentUser.from(request),
+                id,
+                body
+        );
+    }
+
+    // Called by delivery-service when a courier accepts or delivers, so the
+    // delivery and the order change together. Not reachable through the gateway.
+    @RequiresRole(Role.COURIER)
+    @PutMapping("/internal/orders/{id}/status")
+    public Order updateDeliveryStatus(
+            HttpServletRequest request,
+            @PathVariable("id") Long id,
+            @Valid @RequestBody StatusRequest body
+    ) {
+        return service.updateStatus(
+                CurrentUser.from(request),
                 id,
                 body
         );
@@ -158,7 +199,7 @@ public class OrderController {
     ) {
 
         return service.cancelOrder(
-                Actor.from(request),
+                CurrentUser.from(request),
                 id
         );
     }
@@ -172,8 +213,8 @@ public class OrderController {
             HttpServletRequest request
     ) {
 
-        return service.getReports(
-                Actor.from(request)
+        return reports.getReports(
+                CurrentUser.from(request)
         );
     }
 
@@ -182,8 +223,8 @@ public class OrderController {
             HttpServletRequest request
     ) {
 
-        return service.getAuditLogs(
-                Actor.from(request)
+        return reports.getAuditLogs(
+                CurrentUser.from(request)
         );
     }
 
@@ -193,8 +234,8 @@ public class OrderController {
             @PathVariable("id") Long id
     ) {
 
-        return service.getOrderAuditLogs(
-                Actor.from(request),
+        return reports.getOrderAuditLogs(
+                CurrentUser.from(request),
                 id
         );
     }

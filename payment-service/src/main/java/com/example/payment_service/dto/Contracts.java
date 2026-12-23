@@ -25,8 +25,10 @@ public final class Contracts {
     ) {
     }
 
+    // orderReference identifies the order for ever; orderId is what people see
     public record PaymentRequest(
             Long orderId,
+            String orderReference,
             Long customerId,
             BigDecimal amount
     ) {

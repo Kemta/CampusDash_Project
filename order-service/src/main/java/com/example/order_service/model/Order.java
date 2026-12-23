@@ -5,6 +5,7 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 @Entity(name = "FoodOrder")
 @Table(name = "customer_orders")
@@ -13,6 +14,11 @@ public class Order {
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     public Long id;
+
+    // Identifies the order in the other services. Unlike the id, it can never
+    // be given to a second order, even if a database is deleted.
+    @Column(nullable = false, unique = true, updatable = false, length = 36)
+    public String reference = UUID.randomUUID().toString();
 
     @Version
     public Long version;
@@ -29,6 +35,8 @@ public class Order {
 
     public String pricingMessage;
 
+    // one payment belongs to one order
+    @Column(unique = true)
     public String paymentId;
 
     public String rejectionReason;

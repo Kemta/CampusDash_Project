@@ -28,4 +28,9 @@ public class Coupon {
     // optional: the coupon stops working after this time
     @Column(name = "expires_at")
     public LocalDateTime expiresAt;
+
+    /** For the audit log. */
+    public String describe() {
+        return "code=" + code + ", percent=" + percent + ", status=" + status + ", expiresAt=" + expiresAt;
+    }
 }

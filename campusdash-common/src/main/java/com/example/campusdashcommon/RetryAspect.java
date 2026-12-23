@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
+import org.springframework.expression.spel.standard.SpelExpressionParser;
+import org.springframework.expression.spel.support.StandardEvaluationContext;
 import org.springframework.stereotype.Component;
 import org.springframework.web.ErrorResponse;
 
@@ -36,6 +38,8 @@ public class RetryAspect {
 
     private static final Logger log = LoggerFactory.getLogger(RetryAspect.class);
 
+    private static final SpelExpressionParser PARSER = new SpelExpressionParser();
+
     private final int maxAttempts;
     private final long initialBackoffMillis;
     private final double multiplier;
@@ -52,12 +56,20 @@ public class RetryAspect {
         this.multiplier = multiplier;
     }
 
-    @Around("@annotation(com.example.campusdashcommon.Retry)")
-    public Object retry(ProceedingJoinPoint joinPoint) throws Throwable {
+    @Around(value = "@annotation(retry)", argNames = "joinPoint,retry")
+    public Object retry(ProceedingJoinPoint joinPoint, Retry retry) throws Throwable {
         String operation = joinPoint.getSignature().toShortString();
         for (int attempt = 1; ; attempt++) {
             try {
-                return joinPoint.proceed();
+                Object result = joinPoint.proceed();
+                if (attempt == maxAttempts || !shouldRepeat(retry, result)) {
+                    return result;
+                }
+                log.warn("{} was unsuccessful on attempt {}/{}; retrying in {} ms",
+                        operation, attempt, maxAttempts, backoffAfter(attempt));
+                if (!pause(backoffAfter(attempt))) {
+                    return result;
+                }
             } catch (Throwable failure) {
                 if (!isTransient(failure)) {
                     throw failure;
@@ -69,13 +81,30 @@ public class RetryAspect {
                 long backoff = backoffAfter(attempt);
                 log.warn("{} failed on attempt {}/{} ({}); retrying in {} ms",
                         operation, attempt, maxAttempts, failure, backoff);
-                try {
-                    Thread.sleep(backoff);
-                } catch (InterruptedException interrupted) {
-                    Thread.currentThread().interrupt();
+                if (!pause(backoff)) {
                     throw giveUp(failure);
                 }
             }
+        }
+    }
+
+    private static boolean shouldRepeat(Retry retry, Object result) {
+        if (retry.whenResult().isEmpty()) {
+            return false;
+        }
+        StandardEvaluationContext context = new StandardEvaluationContext();
+        context.setVariable("result", result);
+        return Boolean.TRUE.equals(PARSER.parseExpression(retry.whenResult()).getValue(context, Boolean.class));
+    }
+
+    /** @return false when the thread was interrupted, so the caller stops retrying */
+    private static boolean pause(long millis) {
+        try {
+            Thread.sleep(millis);
+            return true;
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 

@@ -1,5 +1,8 @@
 package com.example.payment_service.aspect;
 
+import com.example.payment_service.client.StudentStatus;
+import com.example.payment_service.dto.DiscountContracts.PricingRules;
+import com.example.payment_service.service.DiscountRuleService;
 import com.example.payment_service.dto.Contracts.QuoteRequest;
 import com.example.payment_service.dto.Contracts.QuoteResponse;
 import com.example.payment_service.dto.CouponContracts.CouponCheck;
@@ -7,13 +10,11 @@ import com.example.payment_service.service.CouponService;
 import org.aspectj.lang.ProceedingJoinPoint;
 import org.aspectj.lang.annotation.Around;
 import org.aspectj.lang.annotation.Aspect;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.util.List;
 
 /**
  * DiscountAspect (Requirements 5.2, FR-15, FR-21, FR-22): @Around PaymentService.calculateQuote.
@@ -28,19 +29,14 @@ public class DiscountAspect {
     private static final BigDecimal HUNDRED = new BigDecimal("100");
 
     private final CouponService couponService;
+    private final DiscountRuleService discountRules;
+    private final StudentStatus studentStatus;
 
-    @Value("${campusdash.discount.student-percent:10}")
-    private BigDecimal studentPercent;
-
-    // no user service to ask yet, so students are a configured list of customer ids
-    @Value("${campusdash.discount.student-customer-ids:1}")
-    private List<Long> studentCustomerIds;
-
-    @Value("${campusdash.discount.delivery-fee:10.00}")
-    private BigDecimal deliveryFee;
-
-    public DiscountAspect(CouponService couponService) {
+    public DiscountAspect(CouponService couponService, DiscountRuleService discountRules,
+                          StudentStatus studentStatus) {
         this.couponService = couponService;
+        this.discountRules = discountRules;
+        this.studentStatus = studentStatus;
     }
 
     @Around("execution(* com.example.payment_service.service.PaymentService.calculateQuote(..))")
@@ -49,13 +45,15 @@ public class DiscountAspect {
         QuoteResponse base = (QuoteResponse) joinPoint.proceed();
         QuoteRequest request = (QuoteRequest) joinPoint.getArgs()[0];
 
+        PricingRules rules = discountRules.current();
         BigDecimal subtotal = base.total();
         BigDecimal discount = BigDecimal.ZERO;
         String message = base.message();
 
         // FR-22: student discount
-        if (request.customerId() != null && studentCustomerIds.contains(request.customerId())) {
-            discount = discount.add(percentOf(subtotal, studentPercent));
+        if (rules.studentPercent().signum() > 0 && request.customerId() != null
+                && studentStatus.isStudent(request.customerId())) {
+            discount = discount.add(percentOf(subtotal, rules.studentPercent()));
             message = "Student discount applied";
         }
 
@@ -73,7 +71,7 @@ public class DiscountAspect {
         // the discount can never be more than the subtotal
         discount = discount.min(subtotal).setScale(2, RoundingMode.HALF_UP);
 
-        BigDecimal fee = deliveryFee.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal fee = rules.deliveryFee().setScale(2, RoundingMode.HALF_UP);
         BigDecimal total = subtotal.subtract(discount).add(fee);
 
         return new QuoteResponse(discount, fee, total, message);

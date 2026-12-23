@@ -119,14 +119,7 @@ public class Integrations {
         BigDecimal discount = BigDecimal.ZERO;
         String message = "Standard price";
 
-        // Mock student discount: customer 1 is a student
-        if (request.customerId() == 1L) {
-            discount = subtotal.multiply(
-                    new BigDecimal("0.10")
-            );
-            message = "Student discount applied";
-        }
-
+        // The mock does not know who is a student.
         if ("CAMPUS10".equalsIgnoreCase(request.couponCode())) {
 
             discount = discount.add(
@@ -158,7 +151,9 @@ public class Integrations {
         );
     }
 
-    @Retry
+    // A declined payment is tried again too (UC-04, alternative 4a). This is safe:
+    // payment-service charges an order only once.
+    @Retry(whenResult = "#result?.status() == 'FAILED'")
     public PaymentResponse processPayment(
             PaymentRequest request
     ) {
@@ -167,25 +162,25 @@ public class Integrations {
             return payment.processPayment(request);
         }
 
-        // Customer 99 is used to test payment failure
-        if (request.customerId() == 99L) {
+        // Like payment-service's default limit
+        if (request.amount().compareTo(new BigDecimal("5000.00")) > 0) {
             return new PaymentResponse("FAILED", null);
         }
 
         return new PaymentResponse(
                 "PAID",
-                "MOCK-PAY-" + request.orderId()
+                "MOCK-PAY-" + request.orderReference()
         );
     }
 
     @Retry
-    public RefundResponse refund(Long orderId) {
+    public RefundResponse refund(Order order) {
 
         if (!mock) {
-            return payment.refund(orderId);
+            return payment.refund(order.id, order.reference);
         }
 
-        log.info("Mock refund for order {}", orderId);
+        log.info("Mock refund for order {}", order.id);
 
         return new RefundResponse("REFUNDED");
     }
@@ -221,6 +216,7 @@ public class Integrations {
 
         delivery.createDelivery(new DeliveryRequest(
                 order.id,
+                order.reference,
                 order.customerId,
                 order.restaurantId,
                 order.locationId,
@@ -229,11 +225,13 @@ public class Integrations {
     }
 
     @Retry
-    public DeliveryAssignment getAssignment(Long orderId) {
+    public DeliveryAssignment getAssignment(Order order) {
 
         if (!mockDelivery) {
             try {
-                return delivery.getAssignment(orderId);
+                return delivery.getAssignment(
+                        order.id, order.reference
+                );
             } catch (FeignException.NotFound noDelivery) {
                 // updateStatus answers 403 "Delivery is not assigned to this courier"
                 return null;
@@ -241,27 +239,31 @@ public class Integrations {
         }
 
         // Mock courier ID
-        return new DeliveryAssignment(orderId, 3L);
+        return new DeliveryAssignment(order.id, 3L);
     }
 
     @Retry
-    public void notifyStatus(Order order) {
+    public void notifyStatus(
+            Order order,
+            OrderStatus status
+    ) {
 
         if (mockDelivery) {
             log.info(
                     "Mock notification: order {}, status {}",
                     order.id,
-                    order.status
+                    status
             );
             return;
         }
 
         delivery.sendNotification(new OrderNotice(
                 order.id,
+                order.reference,
                 order.customerId,
                 order.restaurantId,
                 order.courierId,
-                order.status
+                status
         ));
     }
 }

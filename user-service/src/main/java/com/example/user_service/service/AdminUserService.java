@@ -1,5 +1,7 @@
 package com.example.user_service.service;
 
+import com.example.campusdashcommon.Atomic;
+import com.example.campusdashcommon.AuditedAction;
 import com.example.campusdashcommon.ApiException;
 import com.example.campusdashcommon.RequiresRole;
 import com.example.campusdashcommon.Role;
@@ -45,6 +47,8 @@ public class AdminUserService {
     }
 
     @RequiresRole(Role.ADMIN)
+    @Atomic
+    @AuditedAction(action = "USER_CREATED", target = "USER", id = "#result.id()")
     public UserResponse create(CreateUserRequest request) {
         checkRoleDetails(request.role(), request.customerType(), request.restaurantId());
         String campusId = AuthService.campusId(request.campusId());
@@ -57,6 +61,9 @@ public class AdminUserService {
 
     /** The new role is in the user's token from their next login. */
     @RequiresRole(Role.ADMIN)
+    @Atomic
+    @AuditedAction(action = "USER_ROLE_CHANGED", target = "USER", id = "#userId",
+            before = "@profileService.summary(#userId)", after = "@profileService.summary(#userId)")
     public UserResponse changeRole(Long adminId, Long userId, ChangeRoleRequest request) {
         checkNotSelf(adminId, userId);
         checkRoleDetails(request.role(), request.customerType(), request.restaurantId());
@@ -67,6 +74,9 @@ public class AdminUserService {
 
     /** Deactivated users cannot log in. Accounts are never deleted, because orders refer to them. */
     @RequiresRole(Role.ADMIN)
+    @Atomic
+    @AuditedAction(action = "USER_STATUS_CHANGED", target = "USER", id = "#userId",
+            before = "@profileService.summary(#userId)", after = "@profileService.summary(#userId)")
     public UserResponse setActive(Long adminId, Long userId, boolean active) {
         checkNotSelf(adminId, userId);
         User user = find(userId);

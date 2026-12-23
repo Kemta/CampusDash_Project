@@ -5,8 +5,6 @@ import org.aspectj.lang.annotation.Before;
 import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.Arrays;
 import java.util.stream.Collectors;
@@ -27,19 +25,11 @@ public class SecurityAspect {
 
     @Before(value = "@annotation(requiresRole)", argNames = "requiresRole")
     public void checkRole(RequiresRole requiresRole) {
-        CurrentUser user = currentUser();
+        CurrentUser user = CurrentUser.current();
         Role[] allowed = requiresRole.value();
         if (!Arrays.asList(allowed).contains(user.role())) {
             throw new ApiException(HttpStatus.FORBIDDEN, "ROLE_NOT_ALLOWED", "This action requires role "
                     + Arrays.stream(allowed).map(Enum::name).collect(Collectors.joining(" or ")) + ".");
         }
-    }
-
-    private static CurrentUser currentUser() {
-        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
-            return CurrentUser.from(attributes.getRequest());
-        }
-        // Not called from an HTTP request: there is no user, so access is refused.
-        throw new ApiException(HttpStatus.UNAUTHORIZED, "MISSING_IDENTITY", "Please log in first.");
     }
 }

@@ -32,6 +32,7 @@ public class DataSeeder implements CommandLineRunner {
         Restaurant cafeteria = new Restaurant();
         cafeteria.name = "Campus Cafeteria";
         cafeteria.description = "Sandwiches, snacks and drinks";
+        cafeteria.location = "Student Center, ground floor";
         cafeteria.open = true;
         cafeteria.active = true;
         cafeteria = restaurantRepository.save(cafeteria);

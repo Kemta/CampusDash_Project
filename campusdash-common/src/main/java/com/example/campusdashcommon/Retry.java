@@ -13,4 +13,11 @@ import java.lang.annotation.Target;
 @Target(ElementType.METHOD)
 @Retention(RetentionPolicy.RUNTIME)
 public @interface Retry {
+
+    /**
+     * Optional SpEL condition on {@code #result}: when it is true the call is also retried, although it did not
+     * throw, e.g. a declined payment (UC-04, alternative 4a). After the last attempt the result is returned as it is.
+     * Only use it for calls that are safe to repeat.
+     */
+    String whenResult() default "";
 }

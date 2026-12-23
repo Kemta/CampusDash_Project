@@ -4,14 +4,14 @@ Port **8081**. Covers registration, login, profile and user management (FR-01 to
 
 ## Run
 
-Build `campusdash-common` once first (`mvnw.cmd install` in that folder), then:
+Build `campusdash-common` once first (`mvnw.cmd install -pl campusdash-common` in the project folder), then:
 
 ```
-mvnw.cmd spring-boot:run
+mvnw.cmd spring-boot:run -pl user-service
 ```
 Swagger UI: http://localhost:8081/swagger-ui.html
 
-The database is H2 in memory, so users are gone after a restart.
+The database is an H2 file (`data/users.mv.db`), so users are still there after a restart.
 
 ## API
 
@@ -27,7 +27,8 @@ The database is H2 in memory, so users are gone after a restart.
 | `POST /api/admin/users` | ADMIN | create a user with any role |
 | `PUT /api/admin/users/{id}/role` | ADMIN | change a role |
 | `PUT /api/admin/users/{id}/status` | ADMIN | deactivate or reactivate (`{"active": false}`) |
-| `GET /api/internal/users/{id}` | other services only | role and student status, e.g. for the student discount |
+| `GET /api/admin/audit/users` | ADMIN | who created or changed which account, newest first |
+| `GET /api/internal/users/{id}` | other services only | role, status and student status, for the student discount |
 
 The API Gateway sets the identity headers `X-User-Id`, `X-Role` and `X-Restaurant-Id` after checking the token.
 
@@ -35,7 +36,8 @@ Everyone who registers becomes a CUSTOMER. Other roles are given by an admin. Th
 `@RequiresRole(Role.ADMIN)` on `AdminUserService`, checked by SecurityAspect from campusdash-common.
 
 A CUSTOMER needs `customerType` (STUDENT or STAFF); RESTAURANT_STAFF needs `restaurantId`. An admin cannot change
-their own role or status, so there is always an admin left. A new role is in the token from the next login.
+their own role or status, so there is always an admin left. A token the user
+already has keeps its old role until it expires (2 hours); a deactivated user cannot log in again.
 
 ## First admin
 

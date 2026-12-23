@@ -1,8 +1,8 @@
 package com.example.delivery_service.client;
 
+import com.example.campusdashcommon.Role;
 import com.example.campusdashcommon.Retry;
 import com.example.delivery_service.model.OrderStatus;
-import com.example.delivery_service.security.Role;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -35,5 +35,22 @@ public class OrderServiceAdapter {
             return;
         }
         client.updateStatus(orderId, courierId, Role.COURIER.name(), new OrderServiceClient.StatusRequest(status, null));
+    }
+
+    /**
+     * Whether order-service did record that this courier has the order, used after an update failed without a clear
+     * answer. Not retried: the update itself already was.
+     */
+    public boolean isOutForDelivery(Long orderId, Long courierId) {
+        if (mock) {
+            return false;
+        }
+        try {
+            OrderServiceClient.OrderState order = client.getOrder(orderId, courierId, Role.COURIER.name());
+            return order != null && order.status() == OrderStatus.OUT_FOR_DELIVERY
+                    && courierId.equals(order.courierId());
+        } catch (RuntimeException unknown) {
+            return false;
+        }
     }
 }

@@ -6,5 +6,7 @@ package com.example.delivery_service.model;
  */
 public enum RecipientType {
     USER,
-    RESTAURANT
+    RESTAURANT,
+    /** Every courier: a new delivery request is waiting (sequence diagram 8.3, step 3); recipientId is 0. */
+    COURIERS
 }

@@ -3,6 +3,8 @@ package com.example.campusdashcommon;
 import jakarta.servlet.http.HttpServletRequest;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.util.Locale;
 
@@ -29,6 +31,18 @@ public record CurrentUser(Long userId, Role role, Long restaurantId) {
         } catch (IllegalArgumentException | NullPointerException missingOrInvalid) {
             throw new ApiException(HttpStatus.UNAUTHORIZED, "MISSING_IDENTITY", "Please log in first.");
         }
+    }
+
+    /**
+     * The user of the HTTP request being handled.
+     *
+     * @throws ApiException 401 outside an HTTP request, or when the headers are missing or invalid
+     */
+    public static CurrentUser current() {
+        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attributes) {
+            return from(attributes.getRequest());
+        }
+        throw new ApiException(HttpStatus.UNAUTHORIZED, "MISSING_IDENTITY", "Please log in first.");
     }
 
     private static Long positive(String header) {

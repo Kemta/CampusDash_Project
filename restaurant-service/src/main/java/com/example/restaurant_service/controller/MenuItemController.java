@@ -1,5 +1,7 @@
 package com.example.restaurant_service.controller;
 
+import com.example.campusdashcommon.RequiresRole;
+import com.example.campusdashcommon.Role;
 import com.example.restaurant_service.dto.RestaurantRequests.AvailabilityRequest;
 import com.example.restaurant_service.dto.RestaurantRequests.MenuItemRequest;
 import com.example.restaurant_service.model.MenuItem;
@@ -29,6 +31,7 @@ public class MenuItemController {
         return menuItemService.list(restaurantId, search, category);
     }
 
+    @RequiresRole({Role.RESTAURANT_STAFF, Role.ADMIN})
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public MenuItem add(
@@ -41,6 +44,7 @@ public class MenuItemController {
         return menuItemService.add(restaurantId, body);
     }
 
+    @RequiresRole({Role.RESTAURANT_STAFF, Role.ADMIN})
     @PutMapping("/{itemId}")
     public MenuItem update(
             @RequestHeader("X-User-Id") Long userId,
@@ -53,6 +57,7 @@ public class MenuItemController {
         return menuItemService.update(restaurantId, itemId, body);
     }
 
+    @RequiresRole({Role.RESTAURANT_STAFF, Role.ADMIN})
     @DeleteMapping("/{itemId}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(
@@ -65,6 +70,7 @@ public class MenuItemController {
         menuItemService.delete(restaurantId, itemId);
     }
 
+    @RequiresRole({Role.RESTAURANT_STAFF, Role.ADMIN})
     @PatchMapping("/{itemId}/availability")
     public MenuItem setAvailability(
             @RequestHeader("X-User-Id") Long userId,

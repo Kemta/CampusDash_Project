@@ -7,9 +7,7 @@ import org.springframework.cloud.gateway.filter.GlobalFilter;
 import org.springframework.core.Ordered;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
 import org.springframework.http.server.reactive.ServerHttpRequest;
-import org.springframework.http.server.reactive.ServerHttpResponse;
 import org.springframework.security.oauth2.jwt.JwtException;
 import org.springframework.security.oauth2.jwt.ReactiveJwtDecoder;
 import org.springframework.stereotype.Component;
@@ -17,8 +15,6 @@ import org.springframework.web.server.ServerWebExchange;
 
 import reactor.core.publisher.Mono;
 
-import java.nio.charset.StandardCharsets;
-import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 
@@ -54,7 +50,7 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
 
         if (AccessRules.isInternal(request.getMethod(), path)) {
             log.warn("Blocked internal endpoint {} {}", request.getMethod(), path);
-            return error(exchange, HttpStatus.NOT_FOUND, "NOT_FOUND", "This endpoint does not exist.");
+            return GatewayErrors.write(exchange, HttpStatus.NOT_FOUND, "NOT_FOUND", "This endpoint does not exist.");
         }
 
         ServerHttpRequest.Builder forwarded = request.mutate()
@@ -66,7 +62,7 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
         String authorization = request.getHeaders().getFirst(HttpHeaders.AUTHORIZATION);
         if (authorization == null || !authorization.regionMatches(true, 0, BEARER, 0, BEARER.length())
                 || authorization.substring(BEARER.length()).isBlank()) {
-            return error(exchange, HttpStatus.UNAUTHORIZED, "MISSING_TOKEN",
+            return GatewayErrors.write(exchange, HttpStatus.UNAUTHORIZED, "MISSING_TOKEN",
                     "Please log in first and send the token as 'Authorization: Bearer <token>'.");
         }
 
@@ -78,7 +74,7 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
                 })
                 .flatMap(identity -> {
                     if (identity.isEmpty()) {
-                        return error(exchange, HttpStatus.UNAUTHORIZED, "INVALID_TOKEN",
+                        return GatewayErrors.write(exchange, HttpStatus.UNAUTHORIZED, "INVALID_TOKEN",
                                 "The token is invalid or has expired. Please log in again.");
                     }
                     Identity user = identity.get();
@@ -98,31 +94,5 @@ public class AuthenticationFilter implements GlobalFilter, Ordered {
     @Override
     public int getOrder() {
         return -100;
-    }
-
-    /** The same JSON shape as the services' ApiError. */
-    private static Mono<Void> error(ServerWebExchange exchange, HttpStatus status, String code, String message) {
-        ServerHttpResponse response = exchange.getResponse();
-        response.setStatusCode(status);
-        response.getHeaders().setContentType(MediaType.APPLICATION_JSON);
-        String body = "{\"timestamp\":\"" + Instant.now() + "\",\"status\":" + status.value()
-                + ",\"error\":\"" + status.getReasonPhrase() + "\",\"code\":\"" + code
-                + "\",\"message\":\"" + json(message)
-                + "\",\"path\":\"" + json(exchange.getRequest().getPath().value()) + "\"}";
-        return response.writeWith(Mono.just(response.bufferFactory().wrap(body.getBytes(StandardCharsets.UTF_8))));
-    }
-
-    private static String json(String text) {
-        StringBuilder out = new StringBuilder();
-        for (char c : text.toCharArray()) {
-            if (c == '"' || c == '\\') {
-                out.append('\\').append(c);
-            } else if (c < 0x20) {
-                out.append(String.format("\\u%04x", (int) c));
-            } else {
-                out.append(c);
-            }
-        }
-        return out.toString();
     }
 }

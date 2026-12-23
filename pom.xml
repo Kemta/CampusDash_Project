@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Only lists the modules, so that one command (or one IDE import) builds all of them in the right order.
+         Each service keeps its own complete pom.xml and is still built and started on its own. -->
+    <groupId>com.example</groupId>
+    <artifactId>campusdash</artifactId>
+    <version>1.0.0</version>
+    <packaging>pom</packaging>
+    <name>campusdash</name>
+
+    <modules>
+        <module>campusdash-common</module>
+        <module>user-service</module>
+        <module>restaurant-service</module>
+        <module>payment-service</module>
+        <module>delivery-service</module>
+        <module>order-service</module>
+        <module>api-gateway</module>
+    </modules>
+</project>

@@ -1,14 +1,13 @@
 package com.example.delivery_service.controller;
 
+import com.example.campusdashcommon.RequiresRole;
+import com.example.campusdashcommon.Role;
 import com.example.delivery_service.dto.Contracts.LocationRequest;
 import com.example.delivery_service.dto.Contracts.LocationResponse;
-import com.example.delivery_service.security.Actor;
-import com.example.delivery_service.security.Role;
 import com.example.delivery_service.service.CampusLocationService;
 
 import io.swagger.v3.oas.annotations.Operation;
 
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 import org.springframework.http.HttpStatus;
@@ -47,20 +46,19 @@ public class CampusLocationController {
         return locations.get(id);
     }
 
+    @RequiresRole(Role.ADMIN)
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     @Operation(summary = "Add a campus location. ADMIN.")
-    public LocationResponse create(@Valid @RequestBody LocationRequest body, HttpServletRequest request) {
-        Actor.from(request).requireRole(Role.ADMIN);
+    public LocationResponse create(@Valid @RequestBody LocationRequest body) {
         return locations.create(body);
     }
 
+    @RequiresRole(Role.ADMIN)
     @PutMapping("/{id}")
     @Operation(summary = "Change a campus location. ADMIN.",
             description = "\"active\": false takes the location out of use for new deliveries.")
-    public LocationResponse update(@PathVariable("id") Long id, @Valid @RequestBody LocationRequest body,
-                                   HttpServletRequest request) {
-        Actor.from(request).requireRole(Role.ADMIN);
+    public LocationResponse update(@PathVariable("id") Long id, @Valid @RequestBody LocationRequest body) {
         return locations.update(id, body);
     }
 }

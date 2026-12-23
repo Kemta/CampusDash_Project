@@ -1,5 +1,7 @@
 package com.example.restaurant_service.service;
 
+import com.example.campusdashcommon.Atomic;
+import com.example.campusdashcommon.AuditedAction;
 import com.example.campusdashcommon.ApiException;
 import com.example.restaurant_service.dto.RestaurantRequests.RestaurantRequest;
 import com.example.restaurant_service.model.Restaurant;
@@ -11,6 +13,8 @@ import java.util.List;
 
 @Service
 public class RestaurantService {
+
+    private static final String DESCRIBE = "@restaurantRepository.findById(#id).orElse(null)?.describe()";
 
     private final RestaurantRepository restaurantRepository;
 
@@ -30,23 +34,35 @@ public class RestaurantService {
     }
 
     /** FR-11: a new restaurant starts closed until its staff open it. */
+    @Atomic
+    @AuditedAction(action = "RESTAURANT_CREATED", target = "RESTAURANT", id = "#result.id", after = "#result.describe()")
     public Restaurant create(RestaurantRequest request) {
         Restaurant restaurant = new Restaurant();
         restaurant.name = request.name().trim();
         restaurant.description = request.description();
+        restaurant.location = request.location();
         restaurant.open = false;
         restaurant.active = true;
         return restaurantRepository.save(restaurant);
     }
 
+    @Atomic
+    @AuditedAction(action = "RESTAURANT_UPDATED", target = "RESTAURANT", id = "#id", before = DESCRIBE,
+            after = "#result.describe()")
     public Restaurant update(Long id, RestaurantRequest request) {
         Restaurant restaurant = get(id);
         restaurant.name = request.name().trim();
         restaurant.description = request.description();
+        if (request.location() != null) {
+            restaurant.location = request.location();
+        }
         return restaurantRepository.save(restaurant);
     }
 
     /** FR-11: deactivate, the restaurant is not deleted. */
+    @Atomic
+    @AuditedAction(action = "RESTAURANT_DEACTIVATED", target = "RESTAURANT", id = "#id", before = DESCRIBE,
+            after = DESCRIBE)
     public void deactivate(Long id) {
         Restaurant restaurant = get(id);
         restaurant.active = false;
@@ -55,6 +71,9 @@ public class RestaurantService {
     }
 
     /** FR-10 */
+    @Atomic
+    @AuditedAction(action = "RESTAURANT_OPEN_CHANGED", target = "RESTAURANT", id = "#id", before = DESCRIBE,
+            after = "#result.describe()")
     public Restaurant setOpen(Long id, boolean open) {
         Restaurant restaurant = get(id);
         if (open && !restaurant.active) {

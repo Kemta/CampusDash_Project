@@ -1,66 +1,73 @@
-# CampusDash: starts every service that exists so far, each in its own PowerShell window.
-# Run from anywhere:  powershell -ExecutionPolicy Bypass -File F:\Aspects\Project1\scripts\start-all.ps1
+# CampusDash: builds and starts all six services, each in its own PowerShell window.
+#   powershell -ExecutionPolicy Bypass -File scripts\start-all.ps1
+# -SkipBuild         start the jars of the last build
+# -GatewayPort 8443  when another program already uses port 8080
 # Close a window (or press Ctrl+C in it) to stop that service.
+param([switch]$SkipBuild, [int]$GatewayPort = 8080)
 
 $root = Split-Path -Parent $PSScriptRoot
 
-# 1. The shared aspects must be in the local Maven repository before user-service can build.
-$common = Join-Path $env:USERPROFILE ".m2\repository\com\example\campusdash-common\1.0.0"
-if (-not (Test-Path $common)) {
-    Write-Host "Installing campusdash-common (first time only)..." -ForegroundColor Cyan
-    Push-Location (Join-Path $root "campusdash-common")
-    if (-not (Test-Path ".mvn")) { Copy-Item (Join-Path $root "order-service\.mvn") . -Recurse }
-    & .\mvnw.cmd -q install
+# name, port; the gateway is last, so it is ready when the others are
+$services = @(
+    @("user-service", 8081), @("restaurant-service", 8082), @("payment-service", 8084),
+    @("delivery-service", 8085), @("order-service", 8083), @("api-gateway", $GatewayPort)
+)
+
+function Test-Port([int]$port) {
+    $client = New-Object System.Net.Sockets.TcpClient
+    try { $client.Connect("127.0.0.1", $port); return $true } catch { return $false } finally { $client.Dispose() }
+}
+
+# 1. A port in use would only show up later as an error in one of the windows.
+$busy = @($services | Where-Object { Test-Port $_[1] })
+if ($busy.Count -gt 0) {
+    foreach ($service in $busy) {
+        Write-Host "Port $($service[1]) for $($service[0]) is already in use." -ForegroundColor Red
+    }
+    Write-Host "Stop the old copy first. If another program uses 8080, add: -GatewayPort 8443" -ForegroundColor Yellow
+    exit 1
+}
+
+# 2. Build all modules. The pom.xml of the project folder lists them.
+if (-not $SkipBuild) {
+    Write-Host "Building (the first time also downloads the libraries, which takes a few minutes)..." -ForegroundColor Cyan
+    Push-Location $root
+    & .\mvnw.cmd -q "-Dmaven.test.skip=true" package
     $ok = $LASTEXITCODE -eq 0
     Pop-Location
-    if (-not $ok) { Write-Host "campusdash-common did not build. Fix that first." -ForegroundColor Red; exit 1 }
+    if (-not $ok) { Write-Host "The build failed. The messages above show which module." -ForegroundColor Red; exit 1 }
 }
 
-# 2. Maven wrapper settings for Member 2's projects (Git does not keep them for new folders).
-foreach ($folder in "user-service", "api-gateway") {
-    $target = Join-Path $root "$folder\.mvn"
-    if (-not (Test-Path $target)) { Copy-Item (Join-Path $root "order-service\.mvn") $target -Recurse }
+# 3. One window per service. The heap limit keeps all six within the memory of a normal laptop.
+foreach ($service in $services) {
+    $name = $service[0]
+    $port = $service[1]
+    $path = Join-Path $root $name
+    $jar = Get-ChildItem (Join-Path $path "target") -Filter "*.jar" -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $jar) { Write-Host "$name has no jar yet. Run this script without -SkipBuild." -ForegroundColor Red; exit 1 }
+    $command = "`$host.UI.RawUI.WindowTitle = '$name $port'; Set-Location -LiteralPath '$path'; " +
+            "java -Xmx256m -jar 'target\$($jar.Name)' --server.port=$port"
+    # encoded, so spaces and quotes in the path cannot break the command
+    $encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
+    Start-Process powershell -ArgumentList "-NoExit", "-EncodedCommand", $encoded
 }
-
-# 3. One window per service.
-function Open-ServiceWindow([string]$title, [string]$folder, [string]$command) {
-    $path = Join-Path $root $folder
-    $script = "`$host.UI.RawUI.WindowTitle = '$title'; Set-Location '$path'; $command"
-    Start-Process powershell -ArgumentList "-NoExit", "-Command", $script
-}
-
-Open-ServiceWindow "user-service 8081"     "user-service"     ".\mvnw.cmd spring-boot:run"
-# h2 = in-memory database instead of SQL Server; CAMPUSDASH_MOCK=false = really call order-service
-Open-ServiceWindow "delivery-service 8085" "delivery-service" "`$env:CAMPUSDASH_MOCK = 'false'; .\mvnw.cmd spring-boot:run '-Dspring-boot.run.profiles=h2'"
-Open-ServiceWindow "order-service 8083"    "order-service"    ".\mvnw.cmd spring-boot:run"
-Open-ServiceWindow "api-gateway 8080"      "api-gateway"      ".\mvnw.cmd spring-boot:run"
 
 # 4. Wait until each one accepts connections.
-function Wait-Port([int]$port, [string]$name) {
-    $deadline = (Get-Date).AddMinutes(4)
-    while ((Get-Date) -lt $deadline) {
-        $client = New-Object System.Net.Sockets.TcpClient
-        try {
-            $client.Connect("127.0.0.1", $port)
-            Write-Host ("  {0,-17} ready on port {1}" -f $name, $port) -ForegroundColor Green
-            return $true
-        } catch {
-            Start-Sleep -Seconds 2
-        } finally {
-            $client.Dispose()
-        }
-    }
-    Write-Host "  $name did not start on port $port. Look at its window for the error." -ForegroundColor Red
-    return $false
-}
-
-Write-Host "Waiting for the services (the first start can take a few minutes)..." -ForegroundColor Cyan
+Write-Host "Waiting for the services..." -ForegroundColor Cyan
 $ready = $true
-foreach ($service in @(@(8081, "user-service"), @(8085, "delivery-service"), @(8083, "order-service"), @(8080, "api-gateway"))) {
-    if (-not (Wait-Port $service[0] $service[1])) { $ready = $false }
+foreach ($service in $services) {
+    $deadline = (Get-Date).AddMinutes(4)
+    while (-not (Test-Port $service[1]) -and (Get-Date) -lt $deadline) { Start-Sleep -Seconds 1 }
+    if (Test-Port $service[1]) {
+        Write-Host ("  {0,-18} ready on port {1}" -f $service[0], $service[1]) -ForegroundColor Green
+    } else {
+        Write-Host "  $($service[0]) did not start on port $($service[1]). Look at its window." -ForegroundColor Red
+        $ready = $false
+    }
 }
-if ($ready) {
-    Write-Host ""
-    Write-Host "CampusDash is running. Try the full demo:" -ForegroundColor Cyan
-    Write-Host "  powershell -ExecutionPolicy Bypass -File `"$root\scripts\demo.ps1`""
-}
+if (-not $ready) { exit 1 }
+
+Write-Host ""
+Write-Host "CampusDash is running. Open https://localhost:$GatewayPort in a browser (accept the certificate warning)." -ForegroundColor Cyan
+Write-Host "Or run the full demo:"
+Write-Host "  powershell -ExecutionPolicy Bypass -File `"$root\scripts\demo.ps1`" -Gateway https://localhost:$GatewayPort"

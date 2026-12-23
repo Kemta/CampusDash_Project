@@ -25,6 +25,7 @@ import java.util.Deque;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Rush-hour ThrottlingAspect (Requirements 5.2, NFR-03): {@code @Around} on the method annotated with
@@ -34,8 +35,12 @@ import java.util.concurrent.ConcurrentHashMap;
  * (default 20 per 10 minutes, 12:00-14:00). Further orders are rejected with {@code 429 ORDER_LIMIT_REACHED}.
  * An order whose method throws (e.g. payment declined) does not count.
  *
- * <p>Thread-safe: each restaurant's counter is updated under its own lock. Limitation: the counters live in the
- * memory of one instance; with several instances of the ordering service each enforces its own limit.
+ * <p>Thread-safe: each restaurant's counter is updated under its own lock. When the service provides a
+ * {@link RecentOrders} bean, accepted orders are counted in its database, so several instances share one limit
+ * (orders being placed at the same moment on another instance are not counted yet). Otherwise the counters live in
+ * the memory of one instance.
+ *
+ * <p>A peak that ends before it starts (e.g. 22:00-02:00) goes past midnight.
  *
  * <p>Order -200: before RetryAspect (-100) and TransactionAspect (0), so a rejected order costs nothing.
  */
@@ -54,6 +59,7 @@ public class ThrottlingAspect {
     private final BeanFactory beanFactory;
 
     private final Map<String, Deque<Instant>> ordersByRestaurant = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> inProgressByRestaurant = new ConcurrentHashMap<>();
     private final SpelExpressionParser parser = new SpelExpressionParser();
     private final DefaultParameterNameDiscoverer parameterNames = new DefaultParameterNameDiscoverer();
 
@@ -77,7 +83,7 @@ public class ThrottlingAspect {
     public Object throttle(ProceedingJoinPoint joinPoint, Throttled throttled) throws Throwable {
         Instant now = clock.instant();
         LocalTime time = LocalTime.ofInstant(now, clock.getZone());
-        if (time.isBefore(peakStart) || !time.isBefore(peakEnd)) {
+        if (!isPeak(time)) {
             return joinPoint.proceed();
         }
         Object restaurantId = restaurantId(joinPoint, throttled.key());
@@ -85,18 +91,17 @@ public class ThrottlingAspect {
             return joinPoint.proceed();
         }
 
+        RecentOrders recentOrders = beanFactory.getBeanProvider(RecentOrders.class).getIfAvailable();
+        if (recentOrders != null) {
+            return throttleShared(joinPoint, restaurantId.toString(), recentOrders, now);
+        }
         Deque<Instant> orders = ordersByRestaurant.computeIfAbsent(restaurantId.toString(), id -> new ArrayDeque<>());
         synchronized (orders) {
             while (!orders.isEmpty() && !orders.peekFirst().isAfter(now.minus(window))) {
                 orders.pollFirst();
             }
             if (orders.size() >= maxOrders) {
-                long secondsLeft = Duration.between(now, orders.peekFirst().plus(window)).toSeconds();
-                long minutes = Math.max(1, (secondsLeft + 59) / 60);
-                log.warn("Order limit reached for restaurant {} ({} orders per {})", restaurantId, maxOrders, window);
-                throw new ApiException(HttpStatus.TOO_MANY_REQUESTS, "ORDER_LIMIT_REACHED",
-                        "This restaurant is receiving too many orders right now. Please try again in about "
-                                + minutes + (minutes == 1 ? " minute." : " minutes."));
+                throw limitReached(restaurantId, Duration.between(now, orders.peekFirst().plus(window)));
             }
             orders.addLast(now);
         }
@@ -109,6 +114,37 @@ public class ThrottlingAspect {
             }
             throw failure;
         }
+    }
+
+    /** Accepted orders come from the database; orders still being placed are counted here until they are saved. */
+    private Object throttleShared(ProceedingJoinPoint joinPoint, String restaurantId, RecentOrders recentOrders,
+                                  Instant now) throws Throwable {
+        AtomicInteger inProgress = inProgressByRestaurant.computeIfAbsent(restaurantId, id -> new AtomicInteger());
+        synchronized (inProgress) {
+            if (recentOrders.countSince(restaurantId, now.minus(window)) + inProgress.get() >= maxOrders) {
+                throw limitReached(restaurantId, window);
+            }
+            inProgress.incrementAndGet();
+        }
+        try {
+            return joinPoint.proceed();
+        } finally {
+            inProgress.decrementAndGet();
+        }
+    }
+
+    private boolean isPeak(LocalTime time) {
+        boolean started = !time.isBefore(peakStart);
+        boolean ended = !time.isBefore(peakEnd);
+        return peakEnd.isBefore(peakStart) ? started || !ended : started && !ended;
+    }
+
+    private ApiException limitReached(Object restaurantId, Duration retryAfter) {
+        long minutes = Math.max(1, (retryAfter.toSeconds() + 59) / 60);
+        log.warn("Order limit reached for restaurant {} ({} orders per {})", restaurantId, maxOrders, window);
+        return new ApiException(HttpStatus.TOO_MANY_REQUESTS, "ORDER_LIMIT_REACHED",
+                "This restaurant is receiving too many orders right now. Please try again in about "
+                        + minutes + (minutes == 1 ? " minute." : " minutes."));
     }
 
     private Object restaurantId(ProceedingJoinPoint joinPoint, String keyExpression) {

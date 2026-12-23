@@ -2,6 +2,7 @@ package com.example.order_service.client;
 
 import com.example.campusdashcommon.ApiException;
 import com.example.campusdashcommon.RetryAspect;
+import com.example.order_service.model.Order;
 import com.example.order_service.dto.Contracts.*;
 
 import feign.FeignException;
@@ -57,10 +58,23 @@ class IntegrationsTest {
     void anUnavailableServiceIsRetriedThenGives503() {
         when(payment.processPayment(any())).thenThrow(feign(503));
 
-        assertThatThrownBy(() -> integrations.processPayment(new PaymentRequest(1L, 1L, BigDecimal.TEN)))
+        assertThatThrownBy(() -> integrations.processPayment(new PaymentRequest(1L, "ref-1", 1L, BigDecimal.TEN)))
                 .isInstanceOfSatisfying(ApiException.class,
                         ex -> assertThat(ex.getStatus()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
         verify(payment, times(3)).processPayment(any());
+    }
+
+    @Test
+    void aDeclinedPaymentIsTriedAgainAtMostThreeTimes() {
+        PaymentRequest request = new PaymentRequest(1L, "ref-1", 7L, BigDecimal.TEN);
+        when(payment.processPayment(any())).thenReturn(new PaymentResponse("FAILED", null),
+                new PaymentResponse("PAID", "MOCK-PAY-1"));
+        assertThat(integrations.processPayment(request).status()).isEqualTo("PAID");
+        verify(payment, times(2)).processPayment(any());
+
+        when(payment.processPayment(any())).thenReturn(new PaymentResponse("FAILED", null));
+        assertThat(integrations.processPayment(request).status()).isEqualTo("FAILED");
+        verify(payment, times(5)).processPayment(any());
     }
 
     @Test
@@ -75,10 +89,12 @@ class IntegrationsTest {
 
     @Test
     void noDeliveryForTheOrderMeansNoAssignment() {
-        when(delivery.getAssignment(7L)).thenThrow(feign(404));
+        Order order = new Order();
+        order.id = 7L;
+        when(delivery.getAssignment(7L, order.reference)).thenThrow(feign(404));
 
-        assertThat(integrations.getAssignment(7L)).isNull();
-        verify(delivery, times(1)).getAssignment(7L);
+        assertThat(integrations.getAssignment(order)).isNull();
+        verify(delivery, times(1)).getAssignment(7L, order.reference);
     }
 
     private static FeignException feign(int status) {

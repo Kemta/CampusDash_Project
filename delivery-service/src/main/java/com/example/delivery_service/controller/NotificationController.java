@@ -1,13 +1,14 @@
 package com.example.delivery_service.controller;
 
+import com.example.campusdashcommon.CurrentUser;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import com.example.delivery_service.dto.Contracts.NotificationResponse;
 import com.example.delivery_service.dto.Contracts.OrderNotice;
-import com.example.delivery_service.security.Actor;
 import com.example.delivery_service.service.NotificationService;
 
 import io.swagger.v3.oas.annotations.Operation;
 
-import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
 
 import org.springframework.web.bind.annotation.GetMapping;
@@ -38,7 +39,14 @@ public class NotificationController {
 
     @GetMapping
     @Operation(summary = "The caller's notifications, newest first (FR-30)")
-    public List<NotificationResponse> list(HttpServletRequest request) {
-        return notifications.listFor(Actor.from(request));
+    public List<NotificationResponse> list() {
+        return notifications.listFor(CurrentUser.current());
+    }
+
+    @PutMapping("/{id}/read")
+    @Operation(summary = "Mark one of the caller's notifications as read (FR-30)",
+            description = "404 NOTIFICATION_NOT_FOUND when it does not exist or is not visible to the caller.")
+    public NotificationResponse markRead(@PathVariable("id") Long id) {
+        return notifications.markRead(id, CurrentUser.current());
     }
 }

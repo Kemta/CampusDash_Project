@@ -25,9 +25,10 @@ public final class Contracts {
     private Contracts() {
     }
 
-    /** Sent by order-service when an order becomes READY (FR-25). */
+    /** Sent by order-service when an order becomes READY (FR-25). {@code orderReference} is never used twice. */
     public record CreateDeliveryRequest(
             @NotNull @Positive Long orderId,
+            @NotBlank @Size(max = 36) String orderReference,
             @NotNull @Positive Long customerId,
             @NotNull @Positive Long restaurantId,
             @NotNull @Positive Long locationId,
@@ -77,6 +78,7 @@ public final class Contracts {
     /** Sent by order-service on every order status change (FR-28, UC-17). */
     public record OrderNotice(
             @NotNull @Positive Long orderId,
+            @NotBlank @Size(max = 36) String orderReference,
             @NotNull @Positive Long customerId,
             @NotNull @Positive Long restaurantId,
             @Positive Long courierId,
@@ -90,11 +92,12 @@ public final class Contracts {
             Long orderId,
             OrderStatus orderStatus,
             String message,
-            LocalDateTime sentAt) {
+            LocalDateTime sentAt,
+            boolean read) {
 
-        public static NotificationResponse from(Notification n) {
+        public static NotificationResponse from(Notification n, boolean read) {
             return new NotificationResponse(n.getId(), n.getRecipientType(), n.getRecipientId(), n.getOrderId(),
-                    n.getOrderStatus(), n.getMessage(), n.getSentAt());
+                    n.getOrderStatus(), n.getMessage(), n.getSentAt(), read);
         }
     }
 }
