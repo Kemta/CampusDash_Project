@@ -1,5 +1,6 @@
 package com.example.order_service.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import java.util.ArrayList;
 import java.util.List;
@@ -10,6 +11,11 @@ public class Cart {
 
     @Id
     public Long customerId;
+
+    // stops two instances from changing or ordering the same cart at once
+    @Version
+    @JsonIgnore
+    public Long version;
 
     public Long restaurantId;
 

@@ -1,5 +1,16 @@
 package com.example.api_gateway;
 
+import java.io.InputStream;
+import java.net.ConnectException;
+import java.security.GeneralSecurityException;
+import java.security.KeyStore;
+import javax.net.ssl.SSLContext;
+import javax.net.ssl.TrustManagerFactory;
+import org.springframework.http.HttpStatus;
+import org.springframework.mock.http.server.reactive.MockServerHttpRequest;
+import org.springframework.mock.web.server.MockServerWebExchange;
+import org.springframework.web.server.WebExceptionHandler;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import com.sun.net.httpserver.HttpServer;
 
@@ -35,7 +46,7 @@ import javax.crypto.spec.SecretKeySpec;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * The real gateway on a random port, in front of five small stand-in services. Each stand-in answers with its
+ * The real gateway on a random port with HTTPS, in front of five small stand-in services. Each stand-in answers with its
  * name, the path and the identity headers it received, so the tests see exactly what a service would get.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
@@ -66,7 +77,8 @@ class ApiGatewayTest {
     @Value("${campusdash.jwt.secret}")
     private String secret;
 
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
+    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1)
+            .sslContext(trustingTheDevelopmentCertificate()).build();
 
     @BeforeEach
     void resetCounter() {
@@ -152,6 +164,12 @@ class ApiGatewayTest {
         expected.put("/api/notifications", "delivery");
         expected.put("/api/restaurants", "restaurant");
         expected.put("/api/payments/history", "payment");
+        expected.put("/api/discount-rules", "payment");
+        expected.put("/api/admin/audit/orders/3", "order");
+        expected.put("/api/admin/audit/users", "user");
+        expected.put("/api/admin/audit/restaurants", "restaurant");
+        expected.put("/api/admin/audit/payments", "payment");
+        expected.put("/api/admin/audit/locations", "delivery");
         for (Map.Entry<String, String> route : expected.entrySet()) {
             HttpResponse<String> response = send("GET", route.getKey(), admin);
             assertThat(response.statusCode()).as(route.getKey()).isEqualTo(200);
@@ -170,9 +188,11 @@ class ApiGatewayTest {
     void internalEndpointsCannotBeReachedFromOutside() throws Exception {
         String admin = token(1, "ADMIN", null);
         String[][] internal = {{"POST", "/api/deliveries"}, {"POST", "/api/deliveries/"},
-                {"GET", "/api/deliveries/order/12"}, {"POST", "/api/notifications"},
+                {"GET", "/api/deliveries/order/12"}, {"HEAD", "/api/deliveries/order/12"},
+                {"POST", "/api/notifications"},
                 {"GET", "/api/internal/users/5"}, {"POST", "/api/menu/validate"}, {"POST", "/api/payments"},
-                {"POST", "/api/payments/quote"}, {"POST", "/api/payments/12/refund"}};
+                {"POST", "/api/payments/quote"}, {"POST", "/api/payments/12/refund"},
+                {"PUT", "/api/internal/orders/12/status"}};
         for (String[] call : internal) {
             HttpResponse<String> response = send(call[0], call[1], admin);
             assertThat(response.statusCode()).as(call[0] + " " + call[1]).isEqualTo(404);
@@ -184,6 +204,42 @@ class ApiGatewayTest {
         assertThat(send("GET", "/api/notifications", admin).statusCode()).isEqualTo(200);
     }
 
+    // ------------------------------------------------------------------ web pages (UC-01)
+
+    @Test
+    void webPagesNeedNoTokenAndCallNoService() throws Exception {
+        assertThat(send("GET", "/", null).body()).contains("<title>CampusDash</title>");
+        for (String file : new String[]{"/app.css", "/favicon.svg", "/js/app.js", "/js/api.js"}) {
+            assertThat(send("GET", file, null).statusCode()).as(file).isEqualTo(200);
+        }
+        assertThat(send("GET", "/application.properties", null).statusCode()).isEqualTo(404);
+        assertThat(CALLS).hasValue(0);
+    }
+
+    // ------------------------------------------------------------------ errors, HTTPS
+
+    @Test
+    void aServiceThatIsDownGivesAClear503() {
+        WebExceptionHandler handler = new GatewayExceptionHandler();
+        MockServerWebExchange exchange = MockServerWebExchange.from(MockServerHttpRequest.get("/api/coupons"));
+        handler.handle(exchange, new IllegalStateException(new ConnectException("refused"))).block();
+        assertThat(exchange.getResponse().getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(exchange.getResponse().getBodyAsString().block())
+                .contains("\"code\":\"SERVICE_UNAVAILABLE\"").contains("\"path\":\"/api/coupons\"");
+    }
+
+    @Test
+    void unknownPathsUseTheSharedErrorFormat() throws Exception {
+        assertThat(send("GET", "/api/nothing", null).body()).contains("\"code\":\"NOT_FOUND\"");
+    }
+
+    @Test
+    void plainHttpIsNotServed() {
+        HttpRequest plain = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/restaurants"))
+                .timeout(Duration.ofSeconds(10)).build();
+        assertThatThrownBy(() -> http.send(plain, HttpResponse.BodyHandlers.ofString())).isInstanceOf(IOException.class);
+    }
+
     // ------------------------------------------------------------------ helpers
 
     private HttpResponse<String> send(String method, String path, String authorization) throws Exception {
@@ -191,9 +247,9 @@ class ApiGatewayTest {
     }
 
     private HttpRequest.Builder request(String method, String path, String authorization) {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("https://127.0.0.1:" + port + path))
                 .timeout(Duration.ofSeconds(10))
-                .method(method, HttpRequest.BodyPublishers.ofString(method.equals("GET") ? "" : "{}"));
+                .method(method, HttpRequest.BodyPublishers.ofString(method.equals("GET") || method.equals("HEAD") ? "" : "{}"));
         if (authorization != null) {
             builder.header("Authorization", authorization);
         }
@@ -244,5 +300,22 @@ class ApiGatewayTest {
 
     private static String orDash(String value) {
         return value == null ? "-" : value;
+    }
+
+    private static SSLContext trustingTheDevelopmentCertificate() {
+        try (InputStream file = ApiGatewayTest.class.getResourceAsStream("/campusdash-dev.p12")) {
+            KeyStore development = KeyStore.getInstance("PKCS12");
+            development.load(file, "campusdash-dev".toCharArray());
+            KeyStore trusted = KeyStore.getInstance("PKCS12");
+            trusted.load(null, null);
+            trusted.setCertificateEntry("gateway", development.getCertificate("campusdash"));
+            TrustManagerFactory trust = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
+            trust.init(trusted);
+            SSLContext context = SSLContext.getInstance("TLS");
+            context.init(null, trust.getTrustManagers(), null);
+            return context;
+        } catch (IOException | GeneralSecurityException e) {
+            throw new IllegalStateException(e);
+        }
     }
 }

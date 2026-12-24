@@ -1,5 +1,7 @@
 package com.example.user_service.service;
 
+import com.example.campusdashcommon.Atomic;
+import com.example.campusdashcommon.AuditedAction;
 import com.example.campusdashcommon.ApiException;
 import com.example.user_service.dto.Contracts.ChangePasswordRequest;
 import com.example.user_service.dto.Contracts.UpdateProfileRequest;
@@ -40,6 +42,8 @@ public class ProfileService {
     }
 
     /** The current password is asked again, so a forgotten open session cannot be used to take the account. */
+    @Atomic
+    @AuditedAction(action = "PASSWORD_CHANGED", target = "USER", id = "#userId", after = "")
     public void changePassword(Long userId, ChangePasswordRequest request) {
         User user = activeUser(userId);
         if (!passwords.matches(request.currentPassword(), user.getPasswordHash())) {

@@ -1,5 +1,6 @@
 package com.example.order_service;
 
+import org.springframework.scheduling.annotation.EnableScheduling;
 import com.example.order_service.client.RemoteClients;
 
 import org.springframework.boot.SpringApplication;
@@ -12,6 +13,7 @@ import org.springframework.cloud.openfeign.EnableFeignClients;
 				"com.example.campusdashcommon"
 		}
 )
+@EnableScheduling
 @EnableFeignClients(
 		clients = {
 				RemoteClients.RestaurantClient.class,

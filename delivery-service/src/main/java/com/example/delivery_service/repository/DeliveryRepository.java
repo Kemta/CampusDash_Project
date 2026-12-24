@@ -16,8 +16,11 @@ public interface DeliveryRepository extends JpaRepository<Delivery, Long> {
     Optional<Delivery> findWithLocationById(Long id);
 
     @EntityGraph(attributePaths = "location")
-    Optional<Delivery> findByOrderId(Long orderId);
+    Optional<Delivery> findByOrderReference(String orderReference);
 
     @EntityGraph(attributePaths = "location")
     List<Delivery> findByStatusOrderByCreatedAtAscIdAsc(DeliveryStatus status);
+
+    @EntityGraph(attributePaths = "location")
+    List<Delivery> findByCourierIdAndStatusOrderByAssignedAtAscIdAsc(Long courierId, DeliveryStatus status);
 }

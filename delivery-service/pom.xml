@@ -16,7 +16,7 @@
     <artifactId>delivery_service</artifactId>
     <version>1.0.0</version>
     <name>delivery-service</name>
-    <description>CampusDash Delivery &amp; Notification Service (Member 4)</description>
+    <description>CampusDash Delivery &amp; Notification Service (Mohamed Amir)</description>
 
     <properties>
         <java.version>17</java.version>
@@ -26,6 +26,12 @@
     </properties>
 
     <dependencies>
+        <!-- Shared aspects. Run "mvnw.cmd install" in campusdash-common first. -->
+        <dependency>
+            <groupId>com.example</groupId>
+            <artifactId>campusdash-common</artifactId>
+            <version>1.0.0</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-webmvc</artifactId>

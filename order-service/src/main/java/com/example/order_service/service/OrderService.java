@@ -1,5 +1,8 @@
 package com.example.order_service.service;
 
+import com.example.campusdashcommon.CurrentUser;
+import com.example.campusdashcommon.RequiresRole;
+import com.example.campusdashcommon.Role;
 import com.example.campusdashcommon.ApiException;
 import com.example.campusdashcommon.Throttled;
 import com.example.order_service.client.Integrations;
@@ -9,101 +12,37 @@ import com.example.order_service.repository.*;
 
 import feign.FeignException;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
-import java.math.BigDecimal;
-import java.time.LocalDateTime;
-import java.util.*;
-import java.util.stream.Collectors;
+import java.util.List;
+import java.util.Objects;
 
 @Service
 public class OrderService {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(OrderService.class);
-
-    private final CartRepository carts;
+    private final CartService carts;
     private final OrderRepository orders;
-    private final AuditLogRepository auditLogs;
     private final OrderWriter writer;
     private final Integrations integrations;
+    private final MessageSender messages;
+    private final KeyedLocks locks;
 
     public OrderService(
-            CartRepository carts,
+            CartService carts,
             OrderRepository orders,
-            AuditLogRepository auditLogs,
             OrderWriter writer,
-            Integrations integrations
+            Integrations integrations,
+            MessageSender messages,
+            KeyedLocks locks
     ) {
         this.carts = carts;
         this.orders = orders;
-        this.auditLogs = auditLogs;
         this.writer = writer;
         this.integrations = integrations;
-    }
-
-    // =========================
-    // CART MANAGEMENT
-    // =========================
-
-    public Cart getCart(Actor actor) {
-
-        actor.require("CUSTOMER");
-
-        return carts.findById(actor.userId())
-                .orElseGet(() ->
-                        new Cart(actor.userId())
-                );
-    }
-
-    public synchronized Cart addItem(
-            Actor actor,
-            AddItemRequest request
-    ) {
-
-        actor.require("CUSTOMER");
-
-        ensureNoPendingOrder(actor.userId());
-
-        return writer.addItem(
-                actor.userId(), request
-        );
-    }
-
-    public synchronized Cart changeQuantity(
-            Actor actor,
-            Long menuItemId,
-            int quantity
-    ) {
-
-        actor.require("CUSTOMER");
-
-        ensureNoPendingOrder(actor.userId());
-
-        return writer.changeQuantity(
-                actor.userId(),
-                menuItemId,
-                quantity
-        );
-    }
-
-    public synchronized Cart removeItem(
-            Actor actor,
-            Long menuItemId
-    ) {
-
-        actor.require("CUSTOMER");
-
-        ensureNoPendingOrder(actor.userId());
-
-        return writer.removeItem(
-                actor.userId(), menuItemId
-        );
+        this.messages = messages;
+        this.locks = locks;
     }
 
     // =========================
@@ -114,24 +53,26 @@ public class OrderService {
     // The restaurant is the one of the customer's cart.
     @Throttled(key = "@cartRepository.findById(#actor.userId())"
             + ".orElse(null)?.restaurantId")
-    public synchronized Order placeOrder(
-            Actor actor,
+    @RequiresRole(Role.CUSTOMER)
+    public Order placeOrder(
+            CurrentUser actor,
             CheckoutRequest request
     ) {
 
-        actor.require("CUSTOMER");
+        return locks.customer(actor.userId(), () ->
+                placeOrderLocked(actor, request));
+    }
 
-        ensureNoPendingOrder(actor.userId());
+    private Order placeOrderLocked(
+            CurrentUser actor,
+            CheckoutRequest request
+    ) {
 
-        Cart cart = getCart(actor);
+        carts.ensureNoPendingOrder(actor.userId());
 
-        if (cart.items.isEmpty()) {
+        Cart cart = carts.getCart(actor);
 
-            throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Cart is empty"
-            );
-        }
+        carts.requireItems(cart);
 
         LocationResponse location =
                 integrations.getLocation(
@@ -150,137 +91,33 @@ public class OrderService {
             );
         }
 
-        List<ItemQuantity> requestedItems = cart.items
-                .stream()
-                .map(item -> new ItemQuantity(
-                        item.menuItemId,
-                        item.quantity
-                ))
-                .toList();
+        Order order = carts.priceCart(actor, cart, request.couponCode());
 
-        MenuValidationResponse validation =
-                integrations.validateItems(
-                        new MenuValidationRequest(
-                                cart.restaurantId,
-                                requestedItems
-                        )
-                );
-
-        if (validation == null || !validation.valid()) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    validation == null
-                            ? "Menu validation failed"
-                            : validation.message()
-            );
-        }
-
-        if (validation.items() == null) {
-            throw invalidRemoteResponse();
-        }
-
-        Map<Long, MenuPrice> prices = new HashMap<>();
-
-        for (MenuPrice price : validation.items()) {
-
-            if (price == null
-                    || price.menuItemId() == null
-                    || prices.put(
-                    price.menuItemId(), price
-            ) != null) {
-
-                throw invalidRemoteResponse();
-            }
-        }
-
-        if (prices.size() != cart.items.size()) {
-            throw invalidRemoteResponse();
-        }
-
-        Order order = new Order();
-
-        order.customerId = actor.userId();
-        order.restaurantId = cart.restaurantId;
         order.locationId = request.locationId();
-        order.couponCode = request.couponCode();
         order.scheduledTime = request.scheduledTime();
-        order.createdAt = LocalDateTime.now();
-
-        BigDecimal subtotal = BigDecimal.ZERO;
-
-        for (CartItem item : cart.items) {
-
-            MenuPrice price = prices.get(item.menuItemId);
-
-            if (price == null
-                    || !validMoney(price.unitPrice())) {
-
-                throw invalidRemoteResponse();
-            }
-
-            OrderItem orderItem = new OrderItem(
-                    item.menuItemId,
-                    price.name(),
-                    item.quantity,
-                    price.unitPrice()
-            );
-
-            order.items.add(orderItem);
-
-            subtotal = subtotal.add(
-                    price.unitPrice().multiply(
-                            BigDecimal.valueOf(
-                                    item.quantity
-                            )
-                    )
-            );
-        }
-
-        QuoteResponse quote =
-                integrations.calculateQuote(
-                        new QuoteRequest(
-                                actor.userId(),
-                                subtotal,
-                                request.couponCode()
-                        )
-                );
-
-        if (quote == null
-                || !validMoney(quote.discount())
-                || !validMoney(quote.deliveryFee())
-                || !validMoney(quote.total())
-                || quote.discount().compareTo(subtotal) > 0) {
-
-            throw invalidRemoteResponse();
-        }
-
-        BigDecimal expectedTotal = subtotal
-                .subtract(quote.discount())
-                .add(quote.deliveryFee());
-
-        if (expectedTotal.compareTo(quote.total()) != 0) {
-            throw invalidRemoteResponse();
-        }
-
-        order.subtotal = subtotal;
-        order.discount = quote.discount();
-        order.deliveryFee = quote.deliveryFee();
-        order.total = quote.total();
-        order.pricingMessage = quote.message();
 
         // Save the order before calling the payment service
-        Order pending = writer.createPendingOrder(order);
+        Order pending = writer.createPendingOrder(
+                order, cart.version
+        );
 
         return finishPayment(actor, pending);
     }
 
-    public synchronized Order retryPayment(
-            Actor actor,
+    @RequiresRole(Role.CUSTOMER)
+    public Order retryPayment(
+            CurrentUser actor,
             Long orderId
     ) {
 
-        actor.require("CUSTOMER");
+        return locks.customer(actor.userId(), () ->
+                retryPaymentLocked(actor, orderId));
+    }
+
+    private Order retryPaymentLocked(
+            CurrentUser actor,
+            Long orderId
+    ) {
 
         Order order = requireOrder(orderId);
 
@@ -298,11 +135,12 @@ public class OrderService {
             );
         }
 
-        return finishPayment(actor, order);
+        return locks.order(orderId, () ->
+                finishPayment(actor, requireOrder(orderId)));
     }
 
     private Order finishPayment(
-            Actor actor,
+            CurrentUser actor,
             Order order
     ) {
 
@@ -313,6 +151,7 @@ public class OrderService {
             response = integrations.processPayment(
                     new PaymentRequest(
                             order.id,
+                            order.reference,
                             order.customerId,
                             order.total
                     )
@@ -360,7 +199,7 @@ public class OrderService {
 
         Order completed = requireOrder(order.id);
 
-        dispatchStatus(completed);
+        messages.sendNew(order.id);
 
         return completed;
     }
@@ -369,8 +208,18 @@ public class OrderService {
     // STATUS MANAGEMENT
     // =========================
 
-    public synchronized Order updateStatus(
-            Actor actor,
+    public Order updateStatus(
+            CurrentUser actor,
+            Long orderId,
+            StatusRequest request
+    ) {
+
+        return locks.order(orderId, () ->
+                updateStatusLocked(actor, orderId, request));
+    }
+
+    private Order updateStatusLocked(
+            CurrentUser actor,
             Long orderId,
             StatusRequest request
     ) {
@@ -381,7 +230,7 @@ public class OrderService {
 
         Long courierId = null;
 
-        if ("RESTAURANT_STAFF".equals(actor.role())) {
+        if (actor.role() == Role.RESTAURANT_STAFF) {
 
             if (!Objects.equals(
                     actor.restaurantId(),
@@ -405,7 +254,7 @@ public class OrderService {
                 );
             }
 
-        } else if ("COURIER".equals(actor.role())) {
+        } else if (actor.role() == Role.COURIER) {
 
             if (next != OrderStatus.OUT_FOR_DELIVERY
                     && next != OrderStatus.DELIVERED) {
@@ -417,7 +266,7 @@ public class OrderService {
             }
 
             DeliveryAssignment assignment =
-                    integrations.getAssignment(orderId);
+                    integrations.getAssignment(order);
 
             if (assignment == null
                     || !Objects.equals(
@@ -461,7 +310,7 @@ public class OrderService {
         // another audit record or refund.
         if (order.status == next) {
 
-            dispatchStatus(order);
+            messages.retryFailed(orderId);
 
             return order;
         }
@@ -485,10 +334,9 @@ public class OrderService {
                         "A rejection reason is required"
                 );
             }
-
-            refund(order);
         }
 
+        // The refund of a rejected order follows once the new status is saved.
         writer.changeStatus(
                 orderId,
                 next,
@@ -499,7 +347,7 @@ public class OrderService {
 
         Order updated = requireOrder(orderId);
 
-        dispatchStatus(updated);
+        messages.sendNew(orderId);
 
         return updated;
     }
@@ -508,12 +356,20 @@ public class OrderService {
     // CANCELLATION
     // =========================
 
-    public synchronized Order cancelOrder(
-            Actor actor,
+    @RequiresRole(Role.CUSTOMER)
+    public Order cancelOrder(
+            CurrentUser actor,
             Long orderId
     ) {
 
-        actor.require("CUSTOMER");
+        return locks.order(orderId, () ->
+                cancelOrderLocked(actor, orderId));
+    }
+
+    private Order cancelOrderLocked(
+            CurrentUser actor,
+            Long orderId
+    ) {
 
         Order order = requireOrder(orderId);
 
@@ -521,7 +377,7 @@ public class OrderService {
 
         if (order.status == OrderStatus.CANCELLED) {
 
-            dispatchStatus(order);
+            messages.retryFailed(orderId);
 
             return order;
         }
@@ -535,8 +391,8 @@ public class OrderService {
             );
         }
 
-        refund(order);
-
+        // First the status, then the refund: if the restaurant starts preparing at
+        // the same moment, only one change is saved and nothing is refunded wrongly.
         writer.changeStatus(
                 orderId,
                 OrderStatus.CANCELLED,
@@ -547,24 +403,9 @@ public class OrderService {
 
         Order cancelled = requireOrder(orderId);
 
-        dispatchStatus(cancelled);
+        messages.sendNew(orderId);
 
         return cancelled;
-    }
-
-    private void refund(Order order) {
-
-        RefundResponse response =
-                integrations.refund(order.id);
-
-        if (response == null
-                || !"REFUNDED".equals(response.status())) {
-
-            throw new ResponseStatusException(
-                    HttpStatus.SERVICE_UNAVAILABLE,
-                    "Refund was not confirmed"
-            );
-        }
     }
 
     // =========================
@@ -572,7 +413,7 @@ public class OrderService {
     // =========================
 
     public Order getOrder(
-            Actor actor,
+            CurrentUser actor,
             Long orderId
     ) {
 
@@ -580,28 +421,27 @@ public class OrderService {
 
         boolean allowed = switch (actor.role()) {
 
-            case "CUSTOMER" ->
+            case CUSTOMER ->
                     Objects.equals(
                             actor.userId(),
                             order.customerId
                     );
 
-            case "RESTAURANT_STAFF" ->
+            case RESTAURANT_STAFF ->
                     Objects.equals(
                             actor.restaurantId(),
                             order.restaurantId
                     ) && order.status !=
                             OrderStatus.PENDING_PAYMENT;
 
-            case "COURIER" ->
+            case COURIER ->
                     Objects.equals(
                             actor.userId(),
                             order.courierId
                     );
 
-            case "ADMIN" -> true;
+            case ADMIN -> true;
 
-            default -> false;
         };
 
         if (!allowed) {
@@ -615,9 +455,8 @@ public class OrderService {
         return order;
     }
 
-    public List<Order> getHistory(Actor actor) {
-
-        actor.require("CUSTOMER");
+    @RequiresRole(Role.CUSTOMER)
+    public List<Order> getHistory(CurrentUser actor) {
 
         return orders
                 .findByCustomerIdOrderByCreatedAtDesc(
@@ -631,11 +470,10 @@ public class OrderService {
                 .toList();
     }
 
+    @RequiresRole(Role.RESTAURANT_STAFF)
     public List<Order> getRestaurantOrders(
-            Actor actor
+            CurrentUser actor
     ) {
-
-        actor.require("RESTAURANT_STAFF");
 
         if (actor.restaurantId() == null) {
 
@@ -658,90 +496,6 @@ public class OrderService {
     }
 
     // =========================
-    // ADMIN REPORTS
-    // =========================
-
-    public Map<String, Object> getReports(Actor actor) {
-
-        actor.require("ADMIN");
-
-        List<Order> allOrders = orders.findAll()
-                .stream()
-                .filter(order ->
-                        order.status !=
-                                OrderStatus.PENDING_PAYMENT
-                )
-                .toList();
-
-        Map<Long, Long> ordersPerRestaurant =
-                allOrders.stream()
-                        .collect(Collectors.groupingBy(
-                                order -> order.restaurantId,
-                                TreeMap::new,
-                                Collectors.counting()
-                        ));
-
-        Map<Integer, Long> ordersPerHour =
-                allOrders.stream()
-                        .collect(Collectors.groupingBy(
-                                order ->
-                                        order.createdAt.getHour(),
-                                TreeMap::new,
-                                Collectors.counting()
-                        ));
-
-        BigDecimal revenue = allOrders.stream()
-                .filter(order ->
-                        order.status != OrderStatus.CANCELLED
-                                && order.status !=
-                                OrderStatus.REJECTED
-                )
-                .map(order -> order.total)
-                .reduce(
-                        BigDecimal.ZERO,
-                        BigDecimal::add
-                );
-
-        long delivered = allOrders.stream()
-                .filter(order ->
-                        order.status == OrderStatus.DELIVERED
-                )
-                .count();
-
-        Map<String, Object> report =
-                new LinkedHashMap<>();
-
-        report.put("totalOrders", allOrders.size());
-        report.put("deliveredOrders", delivered);
-        report.put("ordersPerRestaurant", ordersPerRestaurant);
-        report.put("ordersPerHour", ordersPerHour);
-        report.put("revenue", revenue);
-
-        return report;
-    }
-
-    public List<AuditLog> getAuditLogs(Actor actor) {
-
-        actor.require("ADMIN");
-
-        return auditLogs
-                .findAllByOrderByTimestampDesc();
-    }
-
-    public List<AuditLog> getOrderAuditLogs(
-            Actor actor,
-            Long orderId
-    ) {
-
-        actor.require("ADMIN");
-
-        return auditLogs
-                .findByOrderIdOrderByTimestampAsc(
-                        orderId
-                );
-    }
-
-    // =========================
     // HELPER METHODS
     // =========================
 
@@ -757,7 +511,7 @@ public class OrderService {
     }
 
     private void requireCustomerOwnership(
-            Actor actor,
+            CurrentUser actor,
             Order order
     ) {
 
@@ -768,72 +522,6 @@ public class OrderService {
             throw new ResponseStatusException(
                     HttpStatus.FORBIDDEN,
                     "Order belongs to another customer"
-            );
-        }
-    }
-
-    private void ensureNoPendingOrder(Long customerId) {
-
-        orders.findFirstByCustomerIdAndStatus(
-                customerId,
-                OrderStatus.PENDING_PAYMENT
-        ).ifPresent(order -> {
-
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT,
-                    "Resolve pending payment for order "
-                            + order.id + " first"
-            );
-        });
-    }
-
-    private boolean validMoney(BigDecimal amount) {
-
-        return amount != null
-                && amount.signum() >= 0
-                && amount.stripTrailingZeros().scale() <= 2
-                && amount.compareTo(
-                new BigDecimal("999999999999.99")
-        ) <= 0;
-    }
-
-    private ResponseStatusException invalidRemoteResponse() {
-
-        return new ResponseStatusException(
-                HttpStatus.BAD_GATEWAY,
-                "Invalid response from collaborating service"
-        );
-    }
-
-    private void dispatchStatus(Order order) {
-
-        // External calls run after database commit.
-        if (order.status == OrderStatus.READY) {
-
-            try {
-
-                integrations.createDelivery(order);
-
-            } catch (RuntimeException exception) {
-
-                log.warn(
-                        "Delivery creation failed for order {}",
-                        order.id,
-                        exception
-                );
-            }
-        }
-
-        try {
-
-            integrations.notifyStatus(order);
-
-        } catch (RuntimeException exception) {
-
-            log.warn(
-                    "Notification failed for order {}",
-                    order.id,
-                    exception
             );
         }
     }

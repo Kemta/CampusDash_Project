@@ -33,8 +33,12 @@ public class Delivery {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(name = "order_id", nullable = false, unique = true)
+    @Column(name = "order_id", nullable = false)
     private Long orderId;
+
+    /** order-service's unique reference of the order: one delivery per order. */
+    @Column(name = "order_reference", nullable = false, unique = true, length = 36)
+    private String orderReference;
 
     @Column(name = "customer_id", nullable = false)
     private Long customerId;
@@ -74,9 +78,10 @@ public class Delivery {
     protected Delivery() {
     }
 
-    public Delivery(Long orderId, Long customerId, Long restaurantId, CampusLocation location,
-                    LocalDateTime scheduledTime, LocalDateTime now) {
+    public Delivery(Long orderId, String orderReference, Long customerId, Long restaurantId,
+                    CampusLocation location, LocalDateTime scheduledTime, LocalDateTime now) {
         this.orderId = orderId;
+        this.orderReference = orderReference;
         this.customerId = customerId;
         this.restaurantId = restaurantId;
         this.location = location;
@@ -93,6 +98,10 @@ public class Delivery {
         this.status = DeliveryStatus.ASSIGNED;
         this.courierId = courierId;
         this.assignedAt = now;
+    }
+
+    public boolean isAssignedTo(Long candidateCourierId) {
+        return status == DeliveryStatus.ASSIGNED && candidateCourierId.equals(courierId);
     }
 
     /** Undoes {@link #assignCourier} when order-service could not record OUT_FOR_DELIVERY. */
@@ -127,6 +136,10 @@ public class Delivery {
 
     public Long getOrderId() {
         return orderId;
+    }
+
+    public String getOrderReference() {
+        return orderReference;
     }
 
     public Long getCustomerId() {

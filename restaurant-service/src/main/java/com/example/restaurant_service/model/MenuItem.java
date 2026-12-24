@@ -29,4 +29,10 @@ public class MenuItem {
     // FR-09
     @Column(nullable = false)
     public boolean available;
+
+    /** For the audit log. */
+    public String describe() {
+        return "restaurantId=" + restaurantId + ", name=" + name + ", category=" + category
+                + ", price=" + price + ", available=" + available;
+    }
 }

@@ -19,13 +19,16 @@ public class OrderWriter {
 
     private final CartRepository carts;
     private final OrderRepository orders;
+    private final OutgoingMessageRepository messages;
 
     public OrderWriter(
             CartRepository carts,
-            OrderRepository orders
+            OrderRepository orders,
+            OutgoingMessageRepository messages
     ) {
         this.carts = carts;
         this.orders = orders;
+        this.messages = messages;
     }
 
     @Atomic
@@ -142,7 +145,28 @@ public class OrderWriter {
     }
 
     @Atomic
-    public Order createPendingOrder(Order order) {
+    public Order createPendingOrder(Order order, Long cartVersion) {
+
+        // The cart must still be the one that was priced.
+        carts.findByCustomerId(order.customerId)
+                .filter(cart -> Objects.equals(cart.version, cartVersion))
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "The cart was changed or already ordered. "
+                                + "Check it and try again."
+                ));
+
+        // OrderService checked this too, but another instance may have been faster.
+        orders.findFirstByCustomerIdAndStatus(
+                order.customerId, OrderStatus.PENDING_PAYMENT
+        ).ifPresent(pending -> {
+
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Resolve pending payment for order "
+                            + pending.id + " first"
+            );
+        });
 
         order.status = OrderStatus.PENDING_PAYMENT;
 
@@ -175,6 +199,8 @@ public class OrderWriter {
         orders.save(order);
 
         carts.deleteById(order.customerId);
+
+        saveMessages(order);
 
         return new AuditAspect.Event(
                 order.id,
@@ -234,7 +260,11 @@ public class OrderWriter {
             order.rejectionReason = reason;
         }
 
+        // The version column of Order lets only one of two concurrent changes
+        // through, so an order is never both cancelled and in preparation.
         orders.save(order);
+
+        saveMessages(order);
 
         return new AuditAspect.Event(
                 order.id,
@@ -243,6 +273,30 @@ public class OrderWriter {
                 oldStatus.name(),
                 nextStatus.name()
         );
+    }
+
+    // What the other services must know about the new status, saved in the same
+    // transaction as that status. MessageSender sends it after the commit.
+    private void saveMessages(Order order) {
+
+        if (order.status == OrderStatus.REJECTED
+                || order.status == OrderStatus.CANCELLED) {
+
+            saveMessage(order, OutgoingMessage.Type.REFUND);
+        }
+
+        if (order.status == OrderStatus.READY) {
+            saveMessage(order, OutgoingMessage.Type.DELIVERY);
+        }
+
+        saveMessage(order, OutgoingMessage.Type.NOTIFICATION);
+    }
+
+    private void saveMessage(Order order, OutgoingMessage.Type type) {
+
+        messages.save(new OutgoingMessage(
+                order.id, type, order.status
+        ));
     }
 
     private Cart requireCart(Long customerId) {

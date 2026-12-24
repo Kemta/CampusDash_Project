@@ -37,8 +37,9 @@ final class AccessRules {
 
     static boolean isInternal(HttpMethod method, String path) {
         PathContainer container = container(path);
+        HttpMethod effective = HttpMethod.HEAD.equals(method) ? HttpMethod.GET : method; // Spring answers HEAD like GET
         return INTERNAL.stream().anyMatch(rule ->
-                (rule.method() == null || rule.method().equals(method)) && rule.pattern().matches(container));
+                (rule.method() == null || rule.method().equals(effective)) && rule.pattern().matches(container));
     }
 
     /** "/api/deliveries/" is treated like "/api/deliveries", so a trailing slash cannot get around a rule. */

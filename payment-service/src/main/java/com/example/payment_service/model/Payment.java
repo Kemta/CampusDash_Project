@@ -13,8 +13,11 @@ public class Payment {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     public Long id;
 
-    // one payment record per order
-    @Column(name = "order_id", nullable = false, unique = true)
+    // one payment record per order: the reference is never used for a second order
+    @Column(name = "order_reference", nullable = false, unique = true, updatable = false, length = 36)
+    public String orderReference;
+
+    @Column(name = "order_id", nullable = false)
     public Long orderId;
 
     @Column(name = "customer_id", nullable = false)
@@ -27,7 +30,7 @@ public class Payment {
     @Column(nullable = false)
     public PaymentStatus status;
 
-    // e.g. MOCK-PAY-12, null when the payment failed
+    // MOCK-PAY- and the order's reference, null when the payment failed
     @Column(name = "payment_ref")
     public String paymentRef;
 

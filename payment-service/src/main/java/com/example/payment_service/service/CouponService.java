@@ -1,5 +1,7 @@
 package com.example.payment_service.service;
 
+import com.example.campusdashcommon.Atomic;
+import com.example.campusdashcommon.AuditedAction;
 import com.example.campusdashcommon.ApiException;
 import com.example.payment_service.dto.CouponContracts.CouponCheck;
 import com.example.payment_service.dto.CouponContracts.CouponRequest;
@@ -16,6 +18,9 @@ import java.util.Locale;
 @Service
 public class CouponService {
 
+    private static final String DESCRIBE =
+            "@couponRepository.findByCode(#code.trim().toUpperCase()).orElse(null)?.describe()";
+
     private final CouponRepository couponRepository;
 
     public CouponService(CouponRepository couponRepository) {
@@ -23,6 +28,8 @@ public class CouponService {
     }
 
     /** FR-24: create a coupon (starts ACTIVE). */
+    @Atomic
+    @AuditedAction(action = "COUPON_CREATED", target = "COUPON", id = "#result.code", after = "#result.describe()")
     public Coupon create(CouponRequest request) {
         String code = normalize(request.code());
 
@@ -48,6 +55,9 @@ public class CouponService {
     }
 
     /** FR-24 */
+    @Atomic
+    @AuditedAction(action = "COUPON_ACTIVATED", target = "COUPON", id = "#result.code", before = DESCRIBE,
+            after = "#result.describe()")
     public Coupon activate(String code) {
         Coupon coupon = find(code);
         if (coupon.expiresAt != null && !coupon.expiresAt.isAfter(LocalDateTime.now())) {
@@ -59,6 +69,9 @@ public class CouponService {
     }
 
     /** FR-24 */
+    @Atomic
+    @AuditedAction(action = "COUPON_EXPIRED", target = "COUPON", id = "#result.code", before = DESCRIBE,
+            after = "#result.describe()")
     public Coupon expire(String code) {
         Coupon coupon = find(code);
         coupon.status = CouponStatus.EXPIRED;

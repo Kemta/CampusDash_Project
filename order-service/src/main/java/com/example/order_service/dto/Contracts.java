@@ -39,6 +39,26 @@ public final class Contracts {
     ) {
     }
 
+    /** What the cart costs, shown before the customer confirms (UC-04, steps 3 and 4). */
+    public record CartQuote(
+            Long restaurantId,
+            List<CartQuoteLine> items,
+            BigDecimal subtotal,
+            BigDecimal discount,
+            BigDecimal deliveryFee,
+            BigDecimal total,
+            String message
+    ) {
+    }
+
+    public record CartQuoteLine(
+            Long menuItemId,
+            String name,
+            int quantity,
+            BigDecimal unitPrice
+    ) {
+    }
+
     // Restaurant Service contracts
 
     public record ItemQuantity(
@@ -84,8 +104,11 @@ public final class Contracts {
     ) {
     }
 
+    // orderReference: the order's unique reference, see Order
+
     public record PaymentRequest(
             Long orderId,
+            String orderReference,
             Long customerId,
             BigDecimal amount
     ) {
@@ -112,6 +135,7 @@ public final class Contracts {
 
     public record DeliveryRequest(
             Long orderId,
+            String orderReference,
             Long customerId,
             Long restaurantId,
             Long locationId,
@@ -127,6 +151,7 @@ public final class Contracts {
 
     public record OrderNotice(
             Long orderId,
+            String orderReference,
             Long customerId,
             Long restaurantId,
             Long courierId,

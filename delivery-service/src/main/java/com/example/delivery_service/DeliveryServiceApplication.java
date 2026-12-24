@@ -1,5 +1,6 @@
 package com.example.delivery_service;
 
+import org.springframework.boot.autoconfigure.AutoConfigurationPackage;
 import com.example.delivery_service.client.OrderServiceClient;
 
 import io.swagger.v3.oas.annotations.OpenAPIDefinition;
@@ -16,6 +17,7 @@ import java.time.Clock;
  * CampusDash Delivery &amp; Notification Service (port 8085). Like order-service, it scans
  * {@code com.example.campusdashcommon} for the shared aspects.
  */
+@AutoConfigurationPackage(basePackages = {"com.example.delivery_service", "com.example.campusdashcommon"}) // + audit table
 @SpringBootApplication(scanBasePackages = {"com.example.delivery_service", "com.example.campusdashcommon"})
 @EnableFeignClients(clients = OrderServiceClient.class)
 @OpenAPIDefinition(info = @Info(

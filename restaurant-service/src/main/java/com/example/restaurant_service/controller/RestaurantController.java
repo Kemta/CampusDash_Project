@@ -1,9 +1,10 @@
 package com.example.restaurant_service.controller;
 
+import com.example.campusdashcommon.RequiresRole;
+import com.example.campusdashcommon.Role;
 import com.example.restaurant_service.dto.RestaurantRequests.RestaurantRequest;
 import com.example.restaurant_service.model.Restaurant;
 import com.example.restaurant_service.security.Actor;
-import com.example.restaurant_service.security.Role;
 import com.example.restaurant_service.service.RestaurantService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -31,37 +32,38 @@ public class RestaurantController {
         return restaurantService.get(id);
     }
 
+    @RequiresRole(Role.ADMIN)
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Restaurant create(
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader("X-Role") String role,
             @Valid @RequestBody RestaurantRequest body) {
-        Actor.of(userId, role, null).requireRole(Role.ADMIN);
         return restaurantService.create(body);
     }
 
+    @RequiresRole(Role.ADMIN)
     @PutMapping("/{id}")
     public Restaurant update(
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader("X-Role") String role,
             @PathVariable("id") Long id,
             @Valid @RequestBody RestaurantRequest body) {
-        Actor.of(userId, role, null).requireRole(Role.ADMIN);
         return restaurantService.update(id, body);
     }
 
     /** Deactivates the restaurant (it is not deleted). */
+    @RequiresRole(Role.ADMIN)
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void deactivate(
             @RequestHeader("X-User-Id") Long userId,
             @RequestHeader("X-Role") String role,
             @PathVariable("id") Long id) {
-        Actor.of(userId, role, null).requireRole(Role.ADMIN);
         restaurantService.deactivate(id);
     }
 
+    @RequiresRole({Role.RESTAURANT_STAFF, Role.ADMIN})
     @PatchMapping("/{id}/open")
     public Restaurant open(
             @RequestHeader("X-User-Id") Long userId,
@@ -72,6 +74,7 @@ public class RestaurantController {
         return restaurantService.setOpen(id, true);
     }
 
+    @RequiresRole({Role.RESTAURANT_STAFF, Role.ADMIN})
     @PatchMapping("/{id}/close")
     public Restaurant close(
             @RequestHeader("X-User-Id") Long userId,

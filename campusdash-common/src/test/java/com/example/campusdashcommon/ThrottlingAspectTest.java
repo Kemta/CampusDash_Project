@@ -76,6 +76,39 @@ class ThrottlingAspectTest {
     }
 
     @Test
+    void aPeakCanGoPastMidnight() {
+        ThrottlingAspect aspect = new ThrottlingAspect(1, Duration.ofMinutes(10), "22:00", "02:00",
+                Optional.of(clock), beans);
+        AspectJProxyFactory factory = new AspectJProxyFactory(new Orders());
+        factory.addAspect(aspect);
+        Orders orders = factory.getProxy();
+        clock.set(Instant.parse("2026-12-13T21:59:00Z"));
+        orders.place(7L);
+        orders.place(7L);
+        for (String peak : new String[]{"2026-12-13T23:00:00Z", "2026-12-14T01:00:00Z"}) {
+            clock.set(Instant.parse(peak));
+            orders.place(7L);
+            assertThatThrownBy(() -> orders.place(7L)).isInstanceOf(ApiException.class);
+        }
+    }
+
+    @Test
+    void withRecentOrdersTheDatabaseCountIsUsed() {
+        AtomicInteger saved = new AtomicInteger(2); // e.g. two orders accepted by another instance
+        beans.registerSingleton("recentOrders", (RecentOrders) (restaurant, since) -> {
+            assertThat(restaurant).isEqualTo("7");
+            assertThat(since).isEqualTo(Instant.parse("2026-12-13T12:20:00Z"));
+            return saved.get();
+        });
+        Orders orders = throttled(3);
+        assertThatThrownBy(() -> orders.failingPlace(7L)).hasMessage("payment declined");
+        orders.place(7L);
+        saved.set(3);
+        assertThatThrownBy(() -> orders.place(7L)).isInstanceOfSatisfying(ApiException.class,
+                ex -> assertThat(ex.getCode()).isEqualTo("ORDER_LIMIT_REACHED"));
+    }
+
+    @Test
     void failedOrderDoesNotUseCapacity() {
         Orders orders = throttled(1);
         assertThatThrownBy(() -> orders.failingPlace(7L)).hasMessage("payment declined");

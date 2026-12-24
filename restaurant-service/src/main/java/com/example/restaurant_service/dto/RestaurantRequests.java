@@ -13,7 +13,8 @@ public final class RestaurantRequests {
 
     public record RestaurantRequest(
             @NotBlank String name,
-            String description
+            String description,
+            String location
     ) {
     }
 

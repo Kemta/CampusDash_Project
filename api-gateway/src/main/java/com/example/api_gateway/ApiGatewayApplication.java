@@ -38,6 +38,11 @@ public class ApiGatewayApplication {
                         @Value("${services.payment.url}") String payment,
                         @Value("${services.delivery.url}") String delivery) {
         return builder.routes()
+                // each service has its own audit log; /api/admin/audit itself is the one of the orders
+                .route("user-audit", r -> r.path("/api/admin/audit/users").uri(user))
+                .route("restaurant-audit", r -> r.path("/api/admin/audit/restaurants").uri(restaurant))
+                .route("payment-audit", r -> r.path("/api/admin/audit/payments").uri(payment))
+                .route("delivery-audit", r -> r.path("/api/admin/audit/locations").uri(delivery))
                 .route("user-service", r -> r.path("/api/auth/**", "/api/users/**", "/api/admin/users/**")
                         .uri(user))
                 .route("order-service", r -> r.path("/api/cart/**", "/api/orders/**", "/api/admin/audit/**",
@@ -45,7 +50,8 @@ public class ApiGatewayApplication {
                 .route("delivery-service", r -> r.path("/api/deliveries/**", "/api/locations/**",
                         "/api/notifications/**").uri(delivery))
                 .route("restaurant-service", r -> r.path("/api/restaurants/**", "/api/menu/**").uri(restaurant))
-                .route("payment-service", r -> r.path("/api/payments/**", "/api/coupons/**").uri(payment))
+                .route("payment-service", r -> r.path("/api/payments/**", "/api/coupons/**",
+                        "/api/discount-rules/**").uri(payment))
                 .build();
     }
 

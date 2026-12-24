@@ -1,10 +1,10 @@
 package com.example.payment_service.controller;
 
+import com.example.campusdashcommon.RequiresRole;
+import com.example.campusdashcommon.Role;
 import com.example.payment_service.dto.CouponContracts.CouponCheck;
 import com.example.payment_service.dto.CouponContracts.CouponRequest;
 import com.example.payment_service.model.Coupon;
-import com.example.payment_service.security.Actor;
-import com.example.payment_service.security.Role;
 import com.example.payment_service.service.CouponService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -22,39 +22,31 @@ public class CouponController {
         this.couponService = couponService;
     }
 
+    @RequiresRole(Role.ADMIN)
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
     public Coupon create(
-            @RequestHeader("X-User-Id") Long userId,
-            @RequestHeader("X-Role") String role,
             @Valid @RequestBody CouponRequest body) {
-        Actor.of(userId, role).requireRole(Role.ADMIN);
         return couponService.create(body);
     }
 
+    @RequiresRole(Role.ADMIN)
     @GetMapping
-    public List<Coupon> list(
-            @RequestHeader("X-User-Id") Long userId,
-            @RequestHeader("X-Role") String role) {
-        Actor.of(userId, role).requireRole(Role.ADMIN);
+    public List<Coupon> list() {
         return couponService.list();
     }
 
+    @RequiresRole(Role.ADMIN)
     @PatchMapping("/{code}/activate")
     public Coupon activate(
-            @RequestHeader("X-User-Id") Long userId,
-            @RequestHeader("X-Role") String role,
             @PathVariable("code") String code) {
-        Actor.of(userId, role).requireRole(Role.ADMIN);
         return couponService.activate(code);
     }
 
+    @RequiresRole(Role.ADMIN)
     @PatchMapping("/{code}/expire")
     public Coupon expire(
-            @RequestHeader("X-User-Id") Long userId,
-            @RequestHeader("X-Role") String role,
             @PathVariable("code") String code) {
-        Actor.of(userId, role).requireRole(Role.ADMIN);
         return couponService.expire(code);
     }
 

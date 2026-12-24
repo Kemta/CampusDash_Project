@@ -1,7 +1,7 @@
-# CampusDash – Delivery & Notification Service (Member 4)
+# CampusDash – Delivery & Notification Service (Mohamed Amir)
 
 Port **8085**. Covers FR-25 to FR-30, UC-12, UC-13, UC-17 and sequence diagram 8.3, plus the three aspects
-assigned to Member 4: **ThrottlingAspect**, **RetryAspect** and **ExceptionHandlingAspect**.
+assigned to Mohamed Amir: **ThrottlingAspect**, **RetryAspect** and **ExceptionHandlingAspect**.
 
 Versions match the team's order-service: Java 17, Spring Boot 4.2.0, Spring Cloud 2026.0.0, springdoc 3.2.1.
 
@@ -9,30 +9,43 @@ Versions match the team's order-service: Java 17, Spring Boot 4.2.0, Spring Clou
 
 ```
 src/main/java/com/example/
-├── campusdashcommon/            shared aspects (same package as order-service's TransactionAspect/AuditAspect)
-│   ├── ThrottlingAspect, Throttled          rush-hour limit on place order
-│   ├── RetryAspect, Retry                   retry of payment / inter-service calls
-│   ├── ExceptionHandlingAspect              @AfterThrowing on all controllers
-│   └── GlobalExceptionHandler, ApiException, ApiError   @ControllerAdvice + error format
 └── delivery_service/
     ├── DeliveryServiceApplication           also the Clock bean and OpenAPI info
     ├── controller/   DeliveryController, CampusLocationController, NotificationController
     ├── service/      DeliveryService, CampusLocationService, NotificationService
-    ├── repository/   DeliveryRepository, CampusLocationRepository, NotificationRepository
-    ├── model/        Delivery, CampusLocation, Notification + enums
+    ├── repository/   DeliveryRepository, CampusLocationRepository, NotificationRepository, NotificationReadRepository
+    ├── model/        Delivery, CampusLocation, Notification, NotificationRead + enums
     ├── dto/          Contracts (request/response records)
-    ├── client/       OrderServiceClient (Feign), OrderServiceAdapter (@Retry)
-    └── security/     Actor, Role (identity headers; temporary role check)
+    └── client/       OrderServiceClient (Feign), OrderServiceAdapter (@Retry)
 src/main/resources/db/migration/{sqlserver,h2}/   Flyway schema
-database/sqlserver/01-create-database.sql         one-time SQL Server setup
+../database/sqlserver/01-create-database.sql      one-time SQL Server setup
 ```
 
-The API is described in [docs/DELIVERY-API.md](docs/DELIVERY-API.md). How it is wired to order-service, and what Members 1–3 still need to do, is in
-[docs/INTEGRATION-CONTRACTS.md](docs/INTEGRATION-CONTRACTS.md).
+The aspects, `@RequiresRole` and `CurrentUser` come from [campusdash-common](../campusdash-common/README.md).
+
+The API is described in [docs/DELIVERY-API.md](../docs/DELIVERY-API.md). How it is wired to order-service is in
+[docs/INTEGRATION-CONTRACTS.md](../docs/INTEGRATION-CONTRACTS.md) (the original design document; DELIVERY-API.md has the
+current fields).
 
 ## Run
 
-### With SQL Server (default)
+All commands on this page are for the project folder. Build `campusdash-common` once first
+(`mvnw install -pl campusdash-common`), then:
+
+```
+mvnw spring-boot:run -pl delivery-service
+```
+H2 file database (`data/deliveries.mv.db`) with four sample campus locations. The service calls order-service; set `CAMPUSDASH_MOCK=true` to run it alone.
+
+Swagger UI: http://localhost:8085/swagger-ui.html – OpenAPI: http://localhost:8085/v3/api-docs
+
+### With SQL Server (optional)
+
+Tested on SQL Server 2022 Express on 2026-12-23, using databases with other names.
+
+The database `campusdash_delivery` must be new or empty. If it already has tables from somewhere else, the script
+keeps it and the service stops at startup ("Found non-empty schema(s)"). In that case use another database name in
+the script and in `DELIVERY_DB_URL`.
 
 1. SQL Server 2019 or later with SQL Server authentication enabled.
 2. Create the database and login once, as `sa`:
@@ -43,7 +56,7 @@ The API is described in [docs/DELIVERY-API.md](docs/DELIVERY-API.md). How it is 
 3. Start the service; Flyway creates the tables:
    ```
    set DELIVERY_DB_PASSWORD=<app password>
-   mvnw spring-boot:run
+   mvnw spring-boot:run -pl delivery-service -Dspring-boot.run.profiles=sqlserver
    ```
 
 | Variable | Default |
@@ -51,17 +64,8 @@ The API is described in [docs/DELIVERY-API.md](docs/DELIVERY-API.md). How it is 
 | `DELIVERY_DB_URL` | `jdbc:sqlserver://localhost:1433;databaseName=campusdash_delivery;encrypt=true;trustServerCertificate=true` |
 | `DELIVERY_DB_USERNAME` | `campusdash_delivery_app` |
 | `DELIVERY_DB_PASSWORD` | (empty) |
-| `ORDER_SERVICE_URL` | `http://localhost:8083` |
-| `CAMPUSDASH_MOCK` | `false` (`true` in the h2 profile): do not call order-service |
-
-### Without SQL Server (development)
-
-```
-mvnw spring-boot:run -Dspring-boot.run.profiles=h2
-```
-In-memory H2 with four sample campus locations; order-service is not called (`campusdash.mock=true`).
-
-Swagger UI: http://localhost:8085/swagger-ui.html – OpenAPI: http://localhost:8085/v3/api-docs
+| `ORDER_SERVICE_URL` | `http://127.0.0.1:8083` |
+| `CAMPUSDASH_MOCK` | `false`; `true`: do not call order-service |
 
 ## Configuration of the aspects
 
@@ -74,16 +78,15 @@ Swagger UI: http://localhost:8085/swagger-ui.html – OpenAPI: http://localhost:
 | `campusdash.throttling.window` | 10m | sliding window |
 | `campusdash.throttling.peak-start` / `peak-end` | 12:00 / 14:00 | peak hours (end exclusive), server time zone |
 
-Throttling keeps its counters in memory, so with several instances of order-service each instance applies its
-own limit.
+order-service counts the orders in its database, so all its instances share one limit.
 
 ## Tests
 
 ```
-mvnw test
+mvnw test -pl delivery-service -am
 ```
-- Aspect unit tests with `AspectJProxyFactory`: `ThrottlingAspectTest`, `RetryAspectTest`, `ExceptionHandlingAspectTest`
-- Unit tests: `DeliveryTest`, `ActorTest`, `DeliveryServiceTest`, `NotificationServiceTest`
+- The unit tests of the aspects are in campusdash-common.
+- Unit tests: `DeliveryTest`, `DeliveryServiceTest`, `NotificationServiceTest`
 - `RepositoryTest`: Flyway migration + Hibernate schema validation on H2, optimistic locking, unique constraints,
   notification visibility
 - `DeliveryFlowIntegrationTest`: the whole service with a WireMock order-service (full flow of diagram 8.3,

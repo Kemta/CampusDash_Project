@@ -69,6 +69,6 @@ class DeliveryTest {
     }
 
     private static Delivery newDelivery() {
-        return new Delivery(100L, 1L, 2L, new CampusLocation("Central Library", LocationType.LIBRARY, true), null, NOW);
+        return new Delivery(100L, "ref-100", 1L, 2L, new CampusLocation("Central Library", LocationType.LIBRARY, true), null, NOW);
     }
 }

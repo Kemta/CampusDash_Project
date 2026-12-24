@@ -65,23 +65,24 @@ class DeliveryServiceTest {
 
     @Test
     void createsAPendingDeliveryForAReadyOrder() {
-        when(deliveries.findByOrderId(100L)).thenReturn(Optional.empty());
-        when(locations.requireActive(5L)).thenReturn(LIBRARY);
+        when(deliveries.findByOrderReference("ref-100")).thenReturn(Optional.empty());
+        when(locations.require(5L)).thenReturn(LIBRARY);
         when(deliveries.save(any(Delivery.class))).thenAnswer(call -> call.getArgument(0));
 
-        DeliveryResponse created = service.create(new CreateDeliveryRequest(100L, 1L, 2L, 5L, null));
+        DeliveryResponse created = service.create(new CreateDeliveryRequest(100L, "ref-100", 1L, 2L, 5L, null));
 
         assertThat(created.status()).isEqualTo(DeliveryStatus.PENDING);
         assertThat(created.location().name()).isEqualTo("Central Library");
         assertThat(created.createdAt()).isEqualTo(LocalDateTime.of(2026, 12, 13, 12, 0));
+        verify(notifications).notifyCouriers(100L, "ref-100", "Central Library");
     }
 
     @Test
     void repeatedCreateReturnsTheExistingDelivery() {
         Delivery existing = delivery(7L);
-        when(deliveries.findByOrderId(100L)).thenReturn(Optional.of(existing));
+        when(deliveries.findByOrderReference("ref-100")).thenReturn(Optional.of(existing));
 
-        assertThat(service.create(new CreateDeliveryRequest(100L, 1L, 2L, 5L, null)).id()).isEqualTo(7L);
+        assertThat(service.create(new CreateDeliveryRequest(100L, "ref-100", 1L, 2L, 5L, null)).id()).isEqualTo(7L);
         verify(deliveries, never()).save(any());
         verifyNoInteractions(locations);
     }
@@ -97,7 +98,7 @@ class DeliveryServiceTest {
         InOrder order = inOrder(deliveries, orderService, notifications);
         order.verify(deliveries).flush();
         order.verify(orderService).updateOrderStatus(100L, OrderStatus.OUT_FOR_DELIVERY, 30L);
-        order.verify(notifications).notifyOrderStatus(new OrderNotice(100L, 1L, 2L, 30L, OrderStatus.OUT_FOR_DELIVERY));
+        order.verify(notifications).notifyOrderStatus(new OrderNotice(100L, "ref-100", 1L, 2L, 30L, OrderStatus.OUT_FOR_DELIVERY));
     }
 
     @Test
@@ -125,6 +126,17 @@ class DeliveryServiceTest {
     }
 
     @Test
+    void repeatingAnAcceptNeverReleasesTheCouriersOwnDelivery() {
+        Delivery mine = assigned(7L, 30L);
+        when(deliveries.findWithLocationById(7L)).thenReturn(Optional.of(mine));
+        doThrow(new IllegalStateException("down")).when(orderService)
+                .updateOrderStatus(100L, OrderStatus.OUT_FOR_DELIVERY, 30L);
+
+        assertThatThrownBy(() -> service.accept(7L, 30L)).hasMessage("down");
+        assertThat(mine.isAssignedTo(30L)).isTrue();
+    }
+
+    @Test
     void onlyDeliveredCanBeSetThroughTheStatusUpdate() {
         assertThatThrownBy(() -> service.updateStatus(7L, DeliveryStatus.ASSIGNED, 30L))
                 .hasFieldOrPropertyWithValue("code", "UNSUPPORTED_STATUS_UPDATE");
@@ -142,7 +154,7 @@ class DeliveryServiceTest {
         InOrder order = inOrder(orderService, transactionManager, notifications);
         order.verify(orderService).updateOrderStatus(100L, OrderStatus.DELIVERED, 30L);
         order.verify(transactionManager).commit(any());
-        order.verify(notifications).notifyOrderStatus(new OrderNotice(100L, 1L, 2L, 30L, OrderStatus.DELIVERED));
+        order.verify(notifications).notifyOrderStatus(new OrderNotice(100L, "ref-100", 1L, 2L, 30L, OrderStatus.DELIVERED));
     }
 
     @Test
@@ -173,7 +185,7 @@ class DeliveryServiceTest {
     }
 
     private static Delivery delivery(Long id) {
-        Delivery delivery = new Delivery(100L, 1L, 2L, LIBRARY, null, LocalDateTime.now(CLOCK));
+        Delivery delivery = new Delivery(100L, "ref-100", 1L, 2L, LIBRARY, null, LocalDateTime.now(CLOCK));
         ReflectionTestUtils.setField(delivery, "id", id);
         return delivery;
     }

@@ -20,7 +20,7 @@ public interface UserRepository extends JpaRepository<User, Long> {
 
     boolean existsByRoleAndActiveTrue(Role role);
 
-    List<User> findAllByOrderByIdAsc();
+    List<User> findAllByDeletedAtIsNullOrderByIdAsc();
 
-    List<User> findByRoleOrderByIdAsc(Role role);
+    List<User> findByRoleAndDeletedAtIsNullOrderByIdAsc(Role role);
 }

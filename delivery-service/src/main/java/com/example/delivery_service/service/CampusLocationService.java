@@ -1,5 +1,7 @@
 package com.example.delivery_service.service;
 
+import com.example.campusdashcommon.Atomic;
+import com.example.campusdashcommon.AuditedAction;
 import com.example.campusdashcommon.ApiException;
 import com.example.delivery_service.dto.Contracts.LocationRequest;
 import com.example.delivery_service.dto.Contracts.LocationResponse;
@@ -32,31 +34,24 @@ public class CampusLocationService {
         return LocationResponse.from(require(id));
     }
 
-    @Transactional
+    @Atomic
+    @AuditedAction(action = "LOCATION_CREATED", target = "CAMPUS_LOCATION", id = "#result.id()")
     public LocationResponse create(LocationRequest request) {
         CampusLocation location = new CampusLocation(request.name().trim(), request.type(), isActive(request));
         return LocationResponse.from(locations.saveAndFlush(location));
     }
 
-    @Transactional
+    @Atomic
+    @AuditedAction(action = "LOCATION_UPDATED", target = "CAMPUS_LOCATION", id = "#id",
+            before = "@campusLocationService.get(#id)")
     public LocationResponse update(Long id, LocationRequest request) {
         CampusLocation location = require(id);
         location.update(request.name().trim(), request.type(), isActive(request));
         return LocationResponse.from(locations.saveAndFlush(location));
     }
 
-    /** A new delivery must go to an existing, active location. */
-    @Transactional(readOnly = true)
-    public CampusLocation requireActive(Long id) {
-        CampusLocation location = require(id);
-        if (!location.isActive()) {
-            throw new ApiException(HttpStatus.BAD_REQUEST, "LOCATION_INACTIVE",
-                    "Campus location " + id + " is not available for delivery.");
-        }
-        return location;
-    }
-
-    private CampusLocation require(Long id) {
+    /** order-service checks that a location is active when the order is placed; here it only has to exist. */
+    public     CampusLocation require(Long id) {
         return locations.findById(id).orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
                 "LOCATION_NOT_FOUND", "Campus location " + id + " was not found."));
     }

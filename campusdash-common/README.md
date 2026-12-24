@@ -4,20 +4,22 @@ The shared aspects of CampusDash, as one Maven library. Owner: Member 2.
 
 | Order | Aspect | Applied to | Owner |
 |---|---|---|---|
-| -400 | ExceptionHandlingAspect + GlobalExceptionHandler | all `@RestController`s | Member 4 |
+| -400 | ExceptionHandlingAspect + GlobalExceptionHandler | all `@RestController`s | Mohamed Amir |
+| -350 | PerformanceAspect | all `@RestController`s and `@Service`s in `com.example` | Member 3 |
 | -300 | **SecurityAspect** | methods with `@RequiresRole` | Member 2 |
 | -250 | **LoggingAspect** | all methods of `@Service` classes in `com.example` | Member 2 |
-| -200 | ThrottlingAspect | methods with `@Throttled` | Member 4 |
-| -100 | RetryAspect | methods with `@Retry` | Member 4 |
+| -200 | ThrottlingAspect | methods with `@Throttled` | Mohamed Amir |
+| -100 | RetryAspect | methods with `@Retry` | Mohamed Amir |
 | 0 | TransactionAspect | methods with `@Atomic` | Member 1 |
-| 10 | AuditAspect | methods with `@Audited` | Member 1 |
+| 10 | AuditAspect | methods with `@Audited` (orders) or `@AuditedAction` (admin actions) | Member 1 |
 
-The lower order runs first (outermost). DiscountAspect and PerformanceAspect (Member 3) are not here yet.
+The lower order runs first (outermost). DiscountAspect (Member 3, order -50) is in
+payment-service, the only service that calculates prices.
 
 ## Build
 
 ```
-mvnw.cmd install
+mvnw.cmd install -pl campusdash-common
 ```
 This runs the tests and puts the jar in your local Maven repository (`.m2`). Do it on every computer that builds
 a service, and again after every change to this project.
@@ -33,7 +35,9 @@ a service, and again after every change to this project.
    </dependency>
    ```
 2. Scan the package: `@SpringBootApplication(scanBasePackages = {"com.example.your_service", "com.example.campusdashcommon"})`
-3. If the service has its own copy of `com/example/campusdashcommon`, delete that copy. Keep only one of the two.
+3. For the audit log of admin actions, let JPA find its table too and choose its address:
+   `@AutoConfigurationPackage(basePackages = {"com.example.your_service", "com.example.campusdashcommon"})` and
+   `campusdash.audit.path=/api/admin/audit/your-things`. order-service has its own audit log and does not need this.
 
 The service needs a database (Spring Data JPA), because TransactionAspect needs a transaction manager.
 
@@ -53,6 +57,22 @@ the token. To read the user in code: `CurrentUser.from(request)`.
 | wrong role | `403 ROLE_NOT_ALLOWED` |
 
 `@RequiresRole` checks only the role. Whether an order belongs to this customer is still checked in the service.
+
+## Record an admin action (NFR-07)
+
+```java
+@Atomic
+@AuditedAction(action = "COUPON_EXPIRED", target = "COUPON", id = "#code", before = "@couponRepository...")
+```
+`id`, `before` and `after` are SpEL; `after` is the result by default. Who, when, the old and the new value are saved in
+the same transaction as the change, so a failed change leaves no record. ADMIN reads them at `campusdash.audit.path`.
+
+## Retry and throttling
+
+- `@Retry` repeats calls that failed temporarily, never a 4xx. `@Retry(whenResult = "#result?.status() == 'FAILED'")`
+  also repeats when the result says so (a declined payment).
+- `@Throttled(key = "...")` counts in memory. A bean of type `RecentOrders` makes it count in a shared database
+  instead, so several instances of a service share one limit.
 
 ## Logging
 

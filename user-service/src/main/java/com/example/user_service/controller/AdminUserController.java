@@ -7,7 +7,7 @@ import com.example.user_service.dto.Contracts.CreateUserRequest;
 import com.example.user_service.dto.Contracts.StatusRequest;
 import com.example.user_service.dto.Contracts.UserResponse;
 import com.example.user_service.service.AdminUserService;
-
+import org.springframework.web.bind.annotation.DeleteMapping;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
@@ -83,5 +83,28 @@ public class AdminUserController {
     public UserResponse setStatus(@PathVariable("id") Long id, @Valid @RequestBody StatusRequest body,
                                   HttpServletRequest request) {
         return admin.setActive(CurrentUser.from(request).userId(), id, body.active());
+    }
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Operation(
+            summary = "Delete a user account. ADMIN only."
+    )
+    @Parameter(
+            in = ParameterIn.HEADER,
+            name = CurrentUser.USER_ID_HEADER,
+            required = true,
+            example = "1"
+    )
+    @Parameter(
+            in = ParameterIn.HEADER,
+            name = CurrentUser.ROLE_HEADER,
+            required = true,
+            example = "ADMIN"
+    )
+    public void deleteUser(
+            @PathVariable("id") Long id,
+            HttpServletRequest request) {
+
+        admin.deleteUser(CurrentUser.from(request).userId(), id);
     }
 }

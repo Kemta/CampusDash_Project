@@ -1,5 +1,8 @@
 package com.example.payment_service.service;
 
+import com.example.campusdashcommon.Atomic;
+import com.example.campusdashcommon.CurrentUser;
+import com.example.campusdashcommon.Role;
 import com.example.campusdashcommon.ApiException;
 import com.example.payment_service.dto.Contracts.*;
 import com.example.payment_service.model.Payment;
@@ -8,7 +11,6 @@ import com.example.payment_service.repository.PaymentRepository;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -19,9 +21,9 @@ public class PaymentService {
 
     private final PaymentRepository paymentRepository;
 
-    // mock rule: payments of this customer always fail
-    @Value("${campusdash.payment.fail-customer-id:99}")
-    private long failCustomerId;
+    // Mock rule, the same for every customer: amounts above the "card limit" are declined.
+    @Value("${campusdash.payment.decline-above:5000.00}")
+    private BigDecimal declineAbove;
 
     public PaymentService(PaymentRepository paymentRepository) {
         this.paymentRepository = paymentRepository;
@@ -44,17 +46,29 @@ public class PaymentService {
         return new QuoteResponse(zero, zero, subtotal, "Standard price");
     }
 
-    /** FR-20: mock payment. Asking again for an order that is already paid never charges twice. */
-    @Transactional
+    /**
+     * FR-20: mock payment. Asking again for an order that is already paid never charges twice, and an order's payment
+     * is never given to another customer, order or amount.
+     */
+    @Atomic
     public PaymentResponse pay(PaymentRequest request) {
 
         if (request.orderId() == null || request.customerId() == null
+                || request.orderReference() == null || request.orderReference().isBlank()
                 || request.amount() == null || request.amount().signum() <= 0) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PAYMENT",
-                    "orderId, customerId and a positive amount are required.");
+                    "orderId, orderReference, customerId and a positive amount are required.");
         }
 
-        Payment payment = paymentRepository.findByOrderId(request.orderId()).orElse(null);
+        BigDecimal amount = request.amount().setScale(2, RoundingMode.HALF_UP);
+        Payment payment = paymentRepository.findByOrderReference(request.orderReference()).orElse(null);
+
+        if (payment != null && !(payment.orderId.equals(request.orderId())
+                && payment.customerId.equals(request.customerId())
+                && payment.amount.compareTo(amount) == 0)) {
+            throw new ApiException(HttpStatus.CONFLICT, "PAYMENT_MISMATCH",
+                    "This order reference already has a payment of another order, customer or amount.");
+        }
 
         if (payment != null && payment.status != PaymentStatus.FAILED) {
             return toResponse(payment);
@@ -62,25 +76,28 @@ public class PaymentService {
 
         if (payment == null) {
             payment = new Payment();
+            payment.orderReference = request.orderReference();
             payment.orderId = request.orderId();
+            payment.customerId = request.customerId();
+            payment.amount = amount;
         }
 
-        boolean fails = request.customerId() == failCustomerId;
+        boolean fails = request.amount().compareTo(declineAbove) > 0;
 
-        payment.customerId = request.customerId();
-        payment.amount = request.amount().setScale(2, RoundingMode.HALF_UP);
         payment.status = fails ? PaymentStatus.FAILED : PaymentStatus.PAID;
-        payment.paymentRef = fails ? null : "MOCK-PAY-" + request.orderId();
+        payment.paymentRef = fails ? null : "MOCK-PAY-" + request.orderReference();
         payment.createdAt = LocalDateTime.now();
 
         return toResponse(paymentRepository.save(payment));
     }
 
     /** FR-23: refund when an order is cancelled or rejected. Safe to call twice. */
-    @Transactional
-    public RefundResponse refund(Long orderId) {
+    @Atomic
+    public RefundResponse refund(Long orderId, String orderReference) {
 
-        Payment payment = find(orderId);
+        Payment payment = paymentRepository.findByOrderReference(orderReference)
+                .filter(found -> found.orderId.equals(orderId))
+                .orElseThrow(() -> notFound(orderId));
 
         if (payment.status == PaymentStatus.FAILED) {
             return new RefundResponse("NOT_PAID");
@@ -93,6 +110,16 @@ public class PaymentService {
         }
 
         return new RefundResponse("REFUNDED");
+    }
+
+    /** FR-23: the receipt, for the customer who paid or the admin. */
+    public Receipt receiptFor(CurrentUser viewer, Long orderId) {
+        Payment payment = find(orderId);
+        if (viewer.role() != Role.ADMIN && !viewer.userId().equals(payment.customerId)) {
+            throw new ApiException(HttpStatus.FORBIDDEN, "NOT_YOUR_RECEIPT",
+                    "This receipt belongs to another customer.");
+        }
+        return receipt(orderId);
     }
 
     /** FR-23 */
@@ -110,9 +137,11 @@ public class PaymentService {
     }
 
     private Payment find(Long orderId) {
-        return paymentRepository.findByOrderId(orderId)
-                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND,
-                        "PAYMENT_NOT_FOUND", "No payment for order " + orderId));
+        return paymentRepository.findFirstByOrderIdOrderByIdDesc(orderId).orElseThrow(() -> notFound(orderId));
+    }
+
+    private static ApiException notFound(Long orderId) {
+        return new ApiException(HttpStatus.NOT_FOUND, "PAYMENT_NOT_FOUND", "No payment for order " + orderId);
     }
 
     private PaymentResponse toResponse(Payment payment) {

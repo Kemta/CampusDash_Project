@@ -1,8 +1,23 @@
 # CampusDash end-to-end demo: one order from registration to delivery, entirely through the API Gateway.
 # Start the services first (scripts\start-all.ps1), then:
-#   powershell -ExecutionPolicy Bypass -File F:\Aspects\Project1\scripts\demo.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\demo.ps1
+param([string]$Gateway = "https://localhost:8080")
 
-$Gateway = "http://localhost:8080"
+# The gateway uses a self-signed development certificate. Accept it, but only from this computer.
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+if ($PSVersionTable.PSVersion.Major -lt 6) {
+    Add-Type -TypeDefinition @"
+public class LocalCertificatePolicy : System.Net.ICertificatePolicy {
+    public bool CheckValidationResult(System.Net.ServicePoint point,
+            System.Security.Cryptography.X509Certificates.X509Certificate certificate,
+            System.Net.WebRequest request, int problem) {
+        return problem == 0 || request.RequestUri.IsLoopback;
+    }
+}
+"@
+    [Net.ServicePointManager]::CertificatePolicy = New-Object LocalCertificatePolicy
+}
+
 $script:Failures = 0
 $run = Get-Random -Minimum 1000 -Maximum 9999   # new campus IDs on every run
 
@@ -17,6 +32,7 @@ function Api([string]$Method, [string]$Path, $Body = $null, [string]$Token = $nu
     if ($Token) { $headers["Authorization"] = "Bearer $Token" }
     $call = @{ Uri = "$Gateway$Path"; Method = $Method; Headers = $headers; ContentType = "application/json";
                UseBasicParsing = $true; ErrorAction = "Stop" }
+    if ($PSVersionTable.PSVersion.Major -ge 6 -and ([Uri]$Gateway).IsLoopback) { $call["SkipCertificateCheck"] = $true }
     if ($null -ne $Body) { $call["Body"] = ($Body | ConvertTo-Json -Compress) }
     try {
         $response = Invoke-WebRequest @call
@@ -83,12 +99,18 @@ $null = Expect (Api POST "/api/notifications" @{ orderId = 1 } $customer) 404 "i
 $me = Expect (Api GET "/api/users/me" $null $customer) 200 "the student sees their own profile"
 if ($me) { Info "profile: $($me.campusId), role $($me.role), $($me.customerType)" }
 
-Step "4. The student orders 2 chicken sandwiches to campus location 1 (order-service)"
+Step "4. The student looks at the menu, sees the total and orders (restaurant-, order- and payment-service)"
+$menu = Expect (Api GET "/api/restaurants/1/menu?search=chicken" $null $customer) 200 "search the menu"
 $null = Expect (Api POST "/api/cart/items" @{ restaurantId = 1; menuItemId = 101; quantity = 2 } $customer) 200 "add to cart"
+$quote = Expect (Api GET "/api/cart/quote?couponCode=CAMPUS10" $null $customer) 200 "see the total before paying (UC-04)"
+if ($quote) { Info "subtotal $($quote.subtotal), discount $($quote.discount), delivery $($quote.deliveryFee), total $($quote.total)" }
 $order = Expect (Api POST "/api/orders" @{ locationId = 1; couponCode = "CAMPUS10" } $customer) 201 "place the order"
 if (-not $order) { Write-Host "Cannot continue without an order." -ForegroundColor Red; exit 1 }
 $orderId = $order.id
 Info "order #$orderId is $($order.status), total $($order.total) ($($order.pricingMessage))"
+if ($quote -and $quote.total -eq $order.total) { Pass "charged exactly the total shown" } else { Fail "charged another total" }
+$receipt = Expect (Api GET "/api/payments/$orderId/receipt" $null $customer) 200 "student gets the receipt (FR-23)"
+$null = Expect (Api GET "/api/payments/$orderId/receipt" $null $courier) 403 "nobody else can read it"
 
 Step "5. The restaurant accepts, prepares and finishes the order"
 foreach ($status in "ACCEPTED", "PREPARING", "READY") {
@@ -103,6 +125,8 @@ for ($i = 0; $i -lt 10 -and -not $delivery; $i++) {
     if (-not $delivery) { Start-Sleep -Milliseconds 500 }
 }
 if ($delivery) { Pass "the READY order appears in the courier's list" } else { Fail "the READY order did not reach delivery-service"; exit 1 }
+$news = Expect (Api GET "/api/notifications" $null $courier) 200 "courier reads notifications"
+if (@($news) | Where-Object { $_ -and $_.orderId -eq $orderId }) { Pass "couriers were told about the request" } else { Fail "no notification for couriers" }
 $null = Expect (Api POST "/api/deliveries/$($delivery.id)/accept" $null $courier) 200 "courier accepts the delivery"
 $current = Expect (Api GET "/api/orders/$orderId" $null $customer) 200 "student checks the order"
 if ($current) { Info "order #$orderId is now $($current.status)" }
@@ -114,9 +138,19 @@ if ($final -and $final.status -eq "DELIVERED") { Pass "order #$orderId is DELIVE
 $notes = Expect (Api GET "/api/notifications" $null $customer) 200 "student reads notifications"
 foreach ($note in @($notes)) { if ($note) { Info $note.message } }
 
+Step "8. The admin sees reports, discount rules and the audit logs (FR-24, FR-32, FR-33, NFR-07)"
+$report = Expect (Api GET "/api/admin/orders/reports" $null $admin) 200 "order reports"
+if ($report) { Info "$($report.totalOrders) orders, revenue $($report.revenue)" }
+$rules = Expect (Api GET "/api/discount-rules" $null $admin) 200 "discount rules"
+if ($rules) { Info "student discount $($rules.studentPercent)%, delivery fee $($rules.deliveryFee)" }
+$history = Expect (Api GET "/api/admin/audit/orders/$orderId" $null $admin) 200 "audit log of the order"
+foreach ($entry in @($history)) { if ($entry) { Info "$($entry.oldValue) -> $($entry.newValue) by user $($entry.actorId)" } }
+$null = Expect (Api GET "/api/admin/audit/users" $null $admin) 200 "audit log of the admin's user changes"
+$null = Expect (Api GET "/api/admin/audit/users" $null $customer) 403 "a student cannot read it"
+
 Write-Host ""
 if ($script:Failures -eq 0) {
-    Write-Host "ALL CHECKS PASSED: one order went through user-service, order-service and delivery-service, all via the gateway." -ForegroundColor Green
+    Write-Host "ALL CHECKS PASSED: one order went through all five services, via the gateway." -ForegroundColor Green
 } else {
     Write-Host "$script:Failures CHECK(S) FAILED. The service windows show the details." -ForegroundColor Red
     exit 1

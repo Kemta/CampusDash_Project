@@ -1,5 +1,7 @@
 package com.example.restaurant_service.service;
 
+import com.example.campusdashcommon.Atomic;
+import com.example.campusdashcommon.AuditedAction;
 import com.example.campusdashcommon.ApiException;
 import com.example.restaurant_service.dto.RestaurantRequests.MenuItemRequest;
 import com.example.restaurant_service.model.MenuItem;
@@ -13,6 +15,8 @@ import java.util.List;
 
 @Service
 public class MenuItemService {
+
+    private static final String DESCRIBE = "@menuItemRepository.findById(#itemId).orElse(null)?.describe()";
 
     private final RestaurantRepository restaurantRepository;
     private final MenuItemRepository menuItemRepository;
@@ -36,6 +40,8 @@ public class MenuItemService {
     }
 
     /** FR-08 */
+    @Atomic
+    @AuditedAction(action = "MENU_ITEM_ADDED", target = "MENU_ITEM", id = "#result.id", after = "#result.describe()")
     public MenuItem add(Long restaurantId, MenuItemRequest request) {
         requireRestaurant(restaurantId);
 
@@ -49,6 +55,8 @@ public class MenuItemService {
     }
 
     /** FR-08 */
+    @Atomic
+    @AuditedAction(action = "MENU_ITEM_UPDATED", target = "MENU_ITEM", id = "#itemId", before = DESCRIBE, after = "#result.describe()")
     public MenuItem update(Long restaurantId, Long itemId, MenuItemRequest request) {
         MenuItem item = requireItem(restaurantId, itemId);
         item.name = request.name().trim();
@@ -61,11 +69,15 @@ public class MenuItemService {
     }
 
     /** FR-08 */
+    @Atomic
+    @AuditedAction(action = "MENU_ITEM_REMOVED", target = "MENU_ITEM", id = "#itemId", before = DESCRIBE, after = "")
     public void delete(Long restaurantId, Long itemId) {
         menuItemRepository.delete(requireItem(restaurantId, itemId));
     }
 
     /** FR-09 */
+    @Atomic
+    @AuditedAction(action = "MENU_ITEM_AVAILABILITY_CHANGED", target = "MENU_ITEM", id = "#itemId", before = DESCRIBE, after = "#result.describe()")
     public MenuItem setAvailability(Long restaurantId, Long itemId, boolean available) {
         MenuItem item = requireItem(restaurantId, itemId);
         item.available = available;

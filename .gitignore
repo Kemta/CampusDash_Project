@@ -1,2 +1,5 @@
+# the services' databases
+data/
 target/
 *.class
+.idea/

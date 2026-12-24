@@ -39,7 +39,8 @@ public final class RemoteClients {
 
         @PostMapping("/api/payments/{orderId}/refund")
         RefundResponse refund(
-                @PathVariable("orderId") Long orderId
+                @PathVariable("orderId") Long orderId,
+                @RequestParam("reference") String orderReference
         );
     }
 
@@ -61,7 +62,8 @@ public final class RemoteClients {
 
         @GetMapping("/api/deliveries/order/{orderId}")
         DeliveryAssignment getAssignment(
-                @PathVariable("orderId") Long orderId
+                @PathVariable("orderId") Long orderId,
+                @RequestParam("reference") String orderReference
         );
 
         @PostMapping("/api/notifications")
