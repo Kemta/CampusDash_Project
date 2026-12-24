@@ -52,6 +52,10 @@ public class User {
     @Column(nullable = false)
     private boolean active = true;
 
+    @Column
+    private java.time.Instant deletedAt;
+
+
     protected User() {
     }
 
@@ -130,5 +134,14 @@ public class User {
 
     public boolean isActive() {
         return active;
+    }
+
+    public boolean isDeleted() {
+        return deletedAt != null;
+    }
+
+    public void markAsDeleted() {
+        this.deletedAt = java.time.Instant.now();
+        this.active = false;
     }
 }

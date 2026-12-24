@@ -59,9 +59,22 @@ export async function users() {
                 button("Change role", () => formDialog(`Role of ${person.name}`, roleFields(person), "Save role",
                     values => put(`/admin/users/${person.id}/role`, body(values)), roleOptions)),
                 button(person.active ? "Deactivate" : "Activate", async () => {
-                    await put(`/admin/users/${person.id}/status`, { active: !person.active });
+                    await put(`/admin/users/${person.id}/status`, {
+                        active: !person.active
+                    });
                     refresh();
-                }, person.active ? "danger" : ""))])));
+                }, person.active ? "danger" : ""),
+
+                button("Delete", () => confirm(
+                    `Delete ${person.name}?`,
+                    "This account will be removed and cannot be reactivated from the dashboard.",
+                    "Delete",
+                    async () => {
+                        await del(`/admin/users/${person.id}`);
+                        toast(`${person.name} has been deleted.`);
+                        refresh();
+                    }
+                ), "danger"))])));
 }
 
 export async function manageRestaurants() {
