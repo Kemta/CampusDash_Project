@@ -79,27 +79,124 @@ export async function users() {
 
 export async function manageRestaurants() {
     const list = await get("/restaurants");
+
     const fields = (place = {}) => [
-        { name: "name", label: "Name", value: place.name, maxlength: 255 },
-        { name: "description", label: "Description", value: place.description, optional: true, maxlength: 255 },
-        { name: "location", label: "Where on campus", value: place.location, optional: true, maxlength: 255 }];
+        {
+            name: "name",
+            label: "Name",
+            value: place.name,
+            maxlength: 255
+        },
+        {
+            name: "description",
+            label: "Description",
+            value: place.description,
+            optional: true,
+            maxlength: 255
+        },
+        {
+            name: "location",
+            label: "Where on campus",
+            value: place.location,
+            optional: true,
+            maxlength: 255
+        }
+    ];
+
     return h("div", { class: "page" },
-        head("Restaurants", button("Add restaurant", () => formDialog("Add restaurant", fields(), "Add restaurant",
-            values => post("/restaurants", values)), "primary")),
-        h("p", { class: "muted" }, "A new restaurant starts closed. Its staff open it and fill the menu."),
-        list.length === 0 ? empty("There are no restaurants yet.") : table(["Restaurant", "Where", "Now", "Actions"], list.map(place => [
-            h("div", {}, place.name, h("p", { class: "muted small" }, place.description || "")), place.location || "",
-            yesNoTag(place.open, "Open", "Closed"),
-            h("div", { class: "row" },
-                button("Edit", () => formDialog(`Edit ${place.name}`, fields(place), "Save changes",
-                    // the API keeps the old location when it is null
-                    values => put(`/restaurants/${place.id}`, { ...values, location: values.location ?? "" }))),
-                button("Deactivate", () => confirm(`Deactivate ${place.name}?`,
-                    "It closes and disappears from the list. It cannot be activated again here.", "Deactivate", async () => {
-                        await del(`/restaurants/${place.id}`);
-                        toast(`${place.name} is deactivated.`);
-                        refresh();
-                    }), "danger"))])));
+
+        head("Restaurants",
+            button("Add restaurant", () =>
+                formDialog(
+                    "Add restaurant",
+                    fields(),
+                    "Add restaurant",
+                    values => post("/restaurants", values)
+                ), "primary")
+        ),
+
+        h("p", { class: "muted" },
+            "Administrators can open, close and manage restaurants."
+        ),
+
+        list.length === 0
+            ? empty("There are no restaurants yet.")
+            : table(
+                ["Restaurant", "Where", "Now", "Actions"],
+
+                list.map(place => [
+
+                    h("div", {},
+                        place.name,
+                        h("p", { class: "muted small" },
+                            place.description || "")
+                    ),
+
+                    place.location || "",
+
+                    yesNoTag(place.open, "Open", "Closed"),
+
+                    h("div", { class: "row" },
+
+                        // Open or close restaurant
+                        button(
+                            place.open ? "Close" : "Open",
+                            async () => {
+                                const action = place.open
+                                    ? "close"
+                                    : "open";
+
+                                await patch(
+                                    `/restaurants/${place.id}/${action}`
+                                );
+
+                                toast(
+                                    `${place.name} has been ${
+                                        place.open ? "closed" : "opened"
+                                    }.`
+                                );
+
+                                refresh();
+                            },
+                            place.open ? "" : "primary"
+                        ),
+
+                        // Edit restaurant
+                        button("Edit", () =>
+                            formDialog(
+                                `Edit ${place.name}`,
+                                fields(place),
+                                "Save changes",
+                                values => put(
+                                    `/restaurants/${place.id}`,
+                                    {
+                                        ...values,
+                                        location: values.location ?? ""
+                                    }
+                                )
+                            )
+                        ),
+
+                        // Deactivate restaurant
+                        button("Deactivate", () =>
+                            confirm(
+                                `Deactivate ${place.name}?`,
+                                "It closes and disappears from the list. It cannot be activated again here.",
+                                "Deactivate",
+                                async () => {
+                                    await del(
+                                        `/restaurants/${place.id}`
+                                    );
+
+                                    toast(`${place.name} is deactivated.`);
+                                    refresh();
+                                }
+                            ), "danger"
+                        )
+                    )
+                ])
+            )
+    );
 }
 
 const LOCATION_TYPES = ["FACULTY_BUILDING", "LECTURE_HALL", "LIBRARY", "DORMITORY", "OTHER"].map(type => [type, words(type)]);
